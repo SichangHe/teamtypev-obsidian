@@ -1,0 +1,64 @@
+<!--
+SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# Design
+(authored by agents unless marked 🧑)
+
+protocol: TeamTypeV `book/src/editor-plugin-dev-guide.md` and `docs/decisions/daemon-writes.md`
+- client: `teamtypev client` child process, JSON-RPC with `Content-Length` (`src/rpc.ts`)
+- every `open` sends `daemonWrites: true`, the daemon rejects anything else
+- the plugin ends its client only after all answers came: the daemon can drop the last edits of a client that is gone
+
+shared text (`src/session.ts`, `src/text.ts`)
+- one `Doc` per open file, with every CodeMirror editor (`view.editor.cm`) that shows it
+- local edit: update listener → one `edit` request per changed place, last place first and at most 100 (`toEdits`), and the same change in the file's other panes
+  - positions: line + Unicode code point, while CodeMirror counts UTF-16 units
+- remote edit: dispatched to all panes, marked `synced` so that the listener skips it, and outside the undo history
+  - one whose revision is not ours is dropped, the daemon sends it anew
+  - waits while an input method composes, as changing the text would break the half-typed word
+- `Doc.base`: the last text the daemon surely had
+  - (re)opening sends `base` as the content, then the difference to the editor's text as edits, so the daemon merges both sides
+  - sending the disk's text as content instead would delete what others typed meanwhile
+  - gap: an edit that the daemon applied but did not answer before its connection ended is inserted twice
+- a tab gets a new CodeMirror state for each file; `ViewPlugin.destroy` ends sharing at that moment, before an edit of the old file can reach the new one
+
+tabs (`src/main.ts`)
+- `syncTabs` matches shared files to open tabs, on layout changes, new editor states and reconnects
+- `lastSavedData` (Obsidian internal): text Obsidian last read or wrote, hence `base` when sharing starts, and set from `base` when it ends
+- `loadFileInternal` (Obsidian internal) reloads an editor from disk; for shared editors it does nothing while connected, and merges the disk's changes otherwise (`Session.onDisk`)
+- `data` (Obsidian internal): what a tab puts into the other mode on a switch between editing and reading view; kept at the shared text (`refreshTab`), or the switch would send older text to everyone
+
+Obsidian's file operations (`src/adapter.ts`)
+- 🧑 "TeamTypeV handles file content changes directly through Obsidian, not through file writes and listening to the disk"
+- reading an open shared file returns the editor's text
+- writing it is a `save` request: the daemon writes the file
+  - a tab's autosave repeats a recent text, so there is nothing to add; `writeData` (Obsidian internal) tells it apart
+  - other texts come from programs and may be made from an older text: what they change against the closest recent text is applied to the current one (`mergeInto`)
+- cards: notes shown on a canvas or embedded in another note (`hookCards`)
+  - Obsidian tells tabs and cards of the same file each other's text as a whole (`quick-preview`), so the last one wins and drops what the other just typed
+  - so the plugin remembers the text each card last showed; what was typed since then is merged as made from it, and the card gets the shared text back
+- indexing (`readBinary`) of a shared file reads the shared text too, as cards show what the index read
+- changing an existing Markdown file without a tab: `open`, `edit`, `save`, `close`, one at a time per file
+- new files, renames, deletions, attachments: Obsidian's own disk code, the daemon notices; the protocol has no requests for them
+  - an open file is saved and closed first, then shared again at its new path
+
+without a daemon
+- tabs in a folder with `.teamtypev` are managed the same way, so reconnecting needs no special case
+- if `teamtypev client` cannot run, or ends before its first answer (no daemon, or one too old), Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk
+- other programs can change the file then, as can a daemon that still runs when only the connection ended: `onDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one
+- if a daemon is there but does not answer for 15 s, the save fails; Obsidian says so and keeps the text in its File recovery
+
+Obsidian versions
+- `minAppVersion` is the version the tests ran on; the internals above may differ in others, 1.8.10 for one clears the editor before saving it and loses text
+- the plugin stays off if one of them is missing
+
+ignored files
+- 🧑 ".obsidian in .gitignore, and the plugin ignores gitignored files"
+- `.trash/` too: it holds deleted notes
+- the daemon decides; a refused file is left to Obsidian until the next connection or change of an ignore file
+
+tests: `test/e2e/scenarios.cjs`, with `strace` to check that Obsidian never writes shared notes
+- `chaos` does random things from both sides for 25 s and checks that each typed word is there exactly once; `SEED=n` repeats a run, though not its timing

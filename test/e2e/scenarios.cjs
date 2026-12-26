@@ -1,0 +1,473 @@
+// SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+const assert = require("assert/strict")
+const fs = require("fs")
+const path = require("path")
+
+const NOTE = "第一章.md"
+const START = "第一章\n\n你好，世界。\n"
+const count = (text, part) => text.split(part).length - 1
+
+/** Shares `files`, with Obsidian on side `a` and the settings folder ignored. */
+async function begin(w, files, who = ["a"]) {
+    w.write("a", ".gitignore", ".obsidian/\n.trash/\n")
+    for (const [file, text] of Object.entries(files)) w.write("a", file, text)
+    const daemons = await w.share()
+    await w.until("joined", () => Object.keys(files).every((f) => w.exists("b", f)))
+    const [a, b] = await Promise.all(who.map((side) => w.obsidian(side)))
+    await Promise.all([a, b].map((o) => o?.connected()))
+    return {daemons, a, b}
+}
+
+module.exports = {
+    /** One person in Obsidian, the other changing the file on disk. */
+    async typing(w) {
+        const {a} = await begin(w, {[NOTE]: START})
+        // Control: the trace does see Obsidian write an ignored file, which is not shared.
+        await a.eval(`app.vault.adapter.write(".obsidian/control.json", "{}").then(()=>1)`)
+        await w.until("control write seen", () => a.diskWrites("control.json").length)
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        w.write("b", NOTE, `${START}远程😀一行\n`)
+        await w.until("remote edit in editor", async () => (await a.text()).endsWith("远程😀一行\n"))
+        await a.cursorTo(0)
+        await a.type("本地😀")
+        await w.same("local edit on both disks", NOTE, (t) => t.startsWith("本地😀第"))
+        await a.undo()
+        await w.same("undo takes back only the local edit", NOTE, (t) => t === `${START}远程😀一行\n`)
+
+        // Several cursors make several changes at once.
+        await a.eval(`app.workspace.activeEditor.editor.cm.dispatch({changes:[{from:0,insert:"【"},{from:5,insert:"】"},{from:8,to:9,insert:"😀您"}]})`)
+        const multi = await a.text()
+        await w.same("several changes at once", NOTE, (t) => t === multi)
+
+        for (let i = 0; i < 20; i++) {
+            await a.cursorToEnd()
+            await a.type(`甲${i}；`)
+            if (i === 5) await w.change(NOTE, (t) => `乙开头\n${t}`)
+        }
+        const settled = await w.same("concurrent edits converge", NOTE, (t) => t.startsWith("乙开头\n") && t.includes("甲19；"))
+        for (let i = 0; i < 20; i++) assert.equal(count(settled, `甲${i}；`), 1, `甲${i} is there once`)
+        assert.equal(await a.text(), settled)
+        await w.sleep(3000) // Obsidian's autosave comes after 2 s
+        assert.equal(w.read("a", NOTE), settled)
+
+        // A program, such as another plugin, changes the open note.
+        await a.eval(`app.vault.process(app.workspace.getActiveFile(), (t) => "程序\\n" + t).then(()=>1)`)
+        await w.same("change by a program", NOTE, (t) => t === `程序\n${settled}`)
+        assert.equal(await a.text(), `程序\n${settled}`)
+        assert.deepEqual(a.diskWrites(NOTE), [], "Obsidian never writes the shared file")
+        assert.equal(await a.notices(), "")
+    },
+
+    /** Both in Obsidian. */
+    async together(w) {
+        const {a, b} = await begin(w, {[NOTE]: START}, ["a", "b"])
+        for (const o of [a, b]) {
+            await o.open(NOTE)
+            await o.shared(NOTE)
+        }
+        await a.cursorTo(3)
+        await b.cursorTo(START.length)
+        const label = (o) => o.eval("document.querySelector('.teamtypev-caret-label')?.textContent")
+        await a.type("甲")
+        await b.type("乙")
+        await w.until("named cursors", async () => (await label(a)) === "乙" && (await label(b)) === "甲")
+        const typeAll = async (o, mark) => {
+            for (let i = 0; i < 40; i++) await o.type(`${mark}${i}；`)
+        }
+        await Promise.all([typeAll(a, "左"), typeAll(b, "右")])
+        const text = await w.same("both typed", NOTE, (t) => t.includes("左39；") && t.includes("右39；"))
+        await w.until("same in both editors", async () => (await a.text()) === text && (await b.text()) === text)
+        for (let i = 0; i < 40; i++) for (const m of ["左", "右"]) assert.equal(count(text, `${m}${i}；`), 1, `${m}${i} is there once`)
+        for (let i = 0; i < 10; i++) await a.undo()
+        await w.sleep(500)
+        await w.same("undo leaves the other's text", NOTE, (t) => count(t, "右") === 40 && count(t, "左") < 40)
+
+        // An input method keeps its half-typed word while the other types.
+        await a.cursorTo(0)
+        await a.send("Input.imeSetComposition", {text: "nihao", selectionStart: 5, selectionEnd: 5})
+        await b.type("输入法期间")
+        await w.sleep(700)
+        assert.equal(await a.eval("app.workspace.activeEditor.editor.cm.composing"), true, "still composing")
+        await a.send("Input.imeSetComposition", {text: "nihaoa", selectionStart: 6, selectionEnd: 6})
+        await a.type("你好啊")
+        const composed = await w.same("composed word and the other's text", NOTE, (t) => t.startsWith("你好啊") && t.includes("输入法期间"))
+        assert.ok(!composed.includes("nihao"))
+        await w.until("same in both editors", async () => (await a.text()) === composed && (await b.text()) === composed)
+        await b.eval("app.plugins.disablePlugin('teamtypev').then(()=>1)")
+        await b.cursorTo(0)
+        await b.type("插件关")
+        await w.same("editing goes on without the plugin", NOTE, (t) => t.startsWith("插件关你好啊"))
+        assert.equal((await a.notices()) + (await b.notices()), "")
+    },
+
+    /** Tabs, panes and reading view. */
+    async tabs(w) {
+        const {a} = await begin(w, {"一.md": "一\n", "二.md": "二\n"})
+        await a.open("一.md")
+        await a.shared("一.md")
+        // One tab going back and forth while the other person changes both notes.
+        for (let i = 0; i < 12; i++) {
+            const [here, there] = i % 2 ? ["二.md", "一.md"] : ["一.md", "二.md"]
+            await w.change(here, (t) => `${t}乙${i}\n`)
+            await a.type(`甲${i}；`)
+            await w.sleep(i * 15)
+            await a.open(there)
+        }
+        for (const [i, file] of ["一.md", "二.md"].entries()) {
+            const mine = [0, 1, 2, 3, 4, 5].map((k) => `乙${k * 2 + i}\n`)
+            const text = await w.same(`all of ${file}`, file, (t) => mine.every((m) => t.includes(m)))
+            for (const k of [0, 1, 2, 3, 4, 5]) for (const m of [mine[k], `甲${k * 2 + i}；`]) assert.equal(count(text, m), 1, `${m} once in ${file}: ${text}`)
+            assert.ok(!text.includes(i ? "一\n" : "二\n"), "notes do not mix")
+        }
+
+        // Reading for a moment, while the other person writes, then back to editing.
+        const mode = (m) => a.eval(`(()=>{const l=app.workspace.activeLeaf;const s=l.getViewState();s.state.mode='${m}';return l.setViewState(s).then(()=>1)})()`)
+        for (const [i, wait] of [0, 30, 1500].entries()) {
+            await mode("preview")
+            await w.change("一.md", (t) => `${t}默读${i}\n`)
+            await w.until("arrived", async () => (await a.text()).includes(`默读${i}\n`))
+            await w.sleep(wait)
+            await mode("source")
+            await w.sleep(200)
+            await w.same("back from reading view", "一.md", (t) => count(t, `默读${i}\n`) === 1)
+        }
+
+        // A program changes the note under a reading view.
+        await mode("preview")
+        await a.eval(`app.vault.process(app.vault.getAbstractFileByPath("一.md"), (t) => t + "程序\\n").then(()=>1)`)
+        await mode("source")
+        await w.sleep(200)
+        await w.same("program under reading view", "一.md", (t) => t.endsWith("程序\n"))
+
+        // Two panes with one note.
+        await a.open("一.md")
+        await a.open("一.md", "'split'")
+        await a.shared("一.md")
+        const panes = () => a.eval("app.workspace.getLeavesOfType('markdown').map(l=>l.view.editor.getValue())")
+        await a.cursorTo(0)
+        for (let i = 0; i < 10; i++) {
+            await a.type(`窗${i}；`)
+            if (i === 4) await w.change("一.md", (t) => `${t}乙窗\n`)
+        }
+        const split = await w.same("two panes", "一.md", (t) => t.includes("窗9；") && t.includes("乙窗\n"))
+        for (let i = 0; i < 10; i++) assert.equal(count(split, `窗${i}；`), 1)
+        await w.until("panes agree", async () => (await panes()).every((t) => t === split))
+        await w.sleep(2500)
+        assert.deepEqual([...new Set(await panes())], [split])
+
+        // Reading view shows what others type, and its checkboxes work.
+        await mode("preview")
+        w.write("b", "一.md", `${split}\n- [ ] 乙的任务\n`)
+        const task = ".workspace-leaf.mod-active .markdown-reading-view .task-list-item"
+        await w.until("reading view follows", () => a.eval(`document.querySelector(${JSON.stringify(task)})?.innerText.includes('乙的任务')`))
+        await a.eval(`document.querySelector(${JSON.stringify(`${task} input`)}).click()`)
+        const ticked = await w.same("checkbox", "一.md", (t) => t === `${split}\n- [x] 乙的任务\n`)
+        // Quick changes by the other person reach the reading view, the pane beside it, and the editor after it.
+        for (let i = 0; i < 15; i++) await w.change("一.md", (t) => `${t}读${i}；`)
+        const all = `${ticked}${Array.from({length: 15}, (_, i) => `读${i}；`).join("")}`
+        await w.same("beside a reading view", "一.md", (t) => t === all)
+        await w.change("一.md", (t) => `${t}切换`)
+        await w.until("shown", async () => (await panes()).every((t) => t.endsWith("切换")))
+        await mode("source")
+        await w.sleep(2500)
+        await w.same("back to editing", "一.md", (t) => t === `${all}切换`)
+        assert.deepEqual([...new Set(await panes())], [`${all}切换`])
+
+        for (const file of ["一.md", "二.md"]) assert.deepEqual(a.diskWrites(file), [], "Obsidian never writes the shared file")
+        await a.eval("app.workspace.detachLeavesOfType('markdown')")
+        await w.until("closed", async () => !(await a.isShared("一.md")))
+        w.write("b", "一.md", "结束\n")
+        await w.same("closed file still syncs", "一.md", (t) => t === "结束\n")
+        assert.equal(await a.notices(), "")
+    },
+
+    /** The connection or the daemon goes away. */
+    async offline(w) {
+        w.write("a", ".gitignore", ".obsidian/\n.trash/\n")
+        w.write("a", NOTE, START)
+        // Obsidian starts first, in a folder that is not shared yet.
+        const a = await w.obsidian("a")
+        await a.open(NOTE)
+        await a.cursorTo(0)
+        await a.type("开始前")
+        await w.until("saved without a daemon", () => w.read("a", NOTE).startsWith("开始前第"))
+        await a.type("未保存")
+        const daemons = await w.share()
+        await a.connected()
+        await a.shared(NOTE)
+        await w.until("joined", () => w.exists("b", NOTE))
+        await w.same("text from before", NOTE, (t) => t.startsWith("开始前未保存第"))
+
+        // Only the connection ends: both sides go on editing.
+        const type = async (text) => {
+            await a.cursorTo(0)
+            await a.type(text)
+        }
+        await a.eval("app.plugins.plugins.teamtypev.session.rpc.proc.kill()")
+        await type("断线一")
+        await w.change(NOTE, (t) => `${t}乙一\n`)
+        await a.connected()
+        const first = await w.same("reconnected", NOTE, (t) => t.includes("断线一") && t.includes("乙一\n"))
+        assert.deepEqual([count(first, "断线一"), count(first, "乙一"), count(first, "开始前未保存")], [1, 1, 1])
+
+        // The daemon stops: Obsidian saves the file itself, at both ends of the note, while the other edits the middle.
+        w.stop(daemons.a, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
+        await type("断线二")
+        await a.cursorToEnd()
+        await a.type("断线三")
+        await w.change(NOTE, (t) => t.replace("你好", "你们好"))
+        await w.until("saved by Obsidian", () => w.read("a", NOTE).includes("断线三"))
+        await type("断线四")
+        // Another program changes the file under the text that is not saved yet.
+        w.write("a", NOTE, `${w.read("a", NOTE)}外部`)
+        await w.until("shown and saved", async () => (await a.text()).endsWith("断线三外部") && w.read("a", NOTE).startsWith("断线四") && w.read("a", NOTE).endsWith("外部"))
+        daemons.a = w.daemon("a")
+        await a.connected()
+        const second = await w.same("daemon back", NOTE, (t) => t.includes("断线四") && t.includes("你们好"), 60000)
+        assert.equal(second, `断线四断线二${first.replace("你好", "你们好")}断线三外部`)
+        await w.until("editor too", async () => (await a.text()) === second)
+
+        // Quitting right after typing.
+        await type("最后")
+        await a.quit()
+        await w.same("last words", NOTE, (t) => t === `最后${second}`)
+    },
+
+    /** Operations on files. */
+    async files(w) {
+        const {a} = await begin(w, {"开.md": "开\n", "关.md": "关\n", "夹/内.md": "内\n", "删.md": "删\n", "远删.md": "远删\n", "win.md": "a\r\nb\r\n"})
+        const file = (p) => `app.vault.getAbstractFileByPath(${JSON.stringify(p)})`
+        const vault = (call) => a.eval(`app.vault.${call}.then((r)=>r?.path??1)`)
+        // Notes without a tab: changed through the daemon.
+        await vault(`modify(${file("关.md")}, "关了\\n")`)
+        await w.same("modified", "关.md", (t) => t === "关了\n")
+        await vault(`process(${file("关.md")}, (t) => t + "加\\n")`)
+        await w.same("processed", "关.md", (t) => t === "关了\n加\n")
+        assert.deepEqual(a.diskWrites("关.md"), [], "Obsidian does not write it")
+
+        assert.equal(await vault(`create("新.md", "内容😀")`), "新.md")
+        await w.same("created", "新.md", (t) => t === "内容😀")
+        await vault(`createBinary("图.png", new Uint8Array([0, 255, 128]).buffer)`)
+        await w.until("attachment", () => fs.readFileSync(path.join(w.dir.b, "图.png")).equals(Buffer.from([0, 255, 128])))
+
+        // Renaming the open note and its folder, with text typed a moment ago.
+        await a.open("开.md")
+        await a.shared("开.md")
+        await a.cursorTo(0)
+        await a.type("改名前")
+        await a.eval(`app.fileManager.renameFile(${file("开.md")}, "夹/改名.md").then(()=>1)`)
+        await a.shared("夹/改名.md")
+        await a.type("改名后")
+        await w.same("renamed", "夹/改名.md", (t) => t === "改名前改名后开\n")
+        await w.until("old name gone", () => !w.exists("b", "开.md"))
+        await a.eval(`app.fileManager.renameFile(${file("夹")}, "夹二").then(()=>1)`)
+        await a.shared("夹二/改名.md")
+        await a.type("！")
+        await w.same("folder renamed", "夹二/改名.md", (t) => t === "改名前改名后！开\n")
+        await w.same("other file in it", "夹二/内.md", (t) => t === "内\n")
+
+        // Deleted notes stay deleted.
+        await a.open("删.md")
+        await a.shared("删.md")
+        await a.type("删前")
+        await vault(`trash(${file("删.md")}, false)`)
+        fs.unlinkSync(path.join(w.dir.b, "远删.md"))
+        await w.until("deleted on both sides", () => ["a", "b"].every((who) => !w.exists(who, "删.md") && !w.exists(who, "远删.md")))
+        await w.sleep(4000)
+        for (const f of ["删.md", "远删.md"]) for (const who of ["a", "b"]) assert.equal(w.exists(who, f), false, `${f} stays deleted for ${who}`)
+        assert.equal(await a.notices(), "")
+
+        // Windows line endings: edited through the disk, with a message.
+        await a.open("win.md", "'tab'")
+        await w.until("message", async () => (await a.notices()).includes("Windows line endings"))
+        await a.cursorTo(0)
+        await a.type("行")
+        await w.same("still syncs", "win.md", (t) => t.startsWith("行a"))
+    },
+
+    /** Programs and canvas cards write whole notes, made from texts that others have changed since. */
+    async programs(w) {
+        w.openFirst = NOTE
+        const {a} = await begin(w, {[NOTE]: `- [ ] 任务\n${START}`, "关.md": START, "板.canvas": JSON.stringify({nodes: [{id: "1", type: "file", file: NOTE, x: 0, y: 0, width: 500, height: 500}], edges: []})})
+        // The tab is older than the plugin, as after turning the plugin on.
+        await a.shared(NOTE)
+        const file = (p) => `app.vault.getAbstractFileByPath(${JSON.stringify(p)})`
+        // Ticking and unticking at once: the second text is one that the note had a moment ago.
+        await a.eval(`(async()=>{const f=${file(NOTE)};await app.vault.process(f,t=>t.replace("[ ]","[x]"));await app.vault.process(f,t=>t.replace("[x]","[ ]"))})()`)
+        await w.same("unticked", NOTE, (t) => t === `- [ ] 任务\n${START}`)
+        // Two programs at once.
+        await a.eval(`Promise.all(["一","二","三"].flatMap(x=>[${JSON.stringify(NOTE)},"关.md"].map(p=>app.vault.process(app.vault.getAbstractFileByPath(p),t=>t+x+"\\n")))).then(()=>1)`)
+        for (const f of [NOTE, "关.md"]) await w.same(`all three in ${f}`, f, (t) => t.endsWith("一\n二\n三\n"))
+        // A program reads, others type, the program writes.
+        for (const f of [NOTE, "关.md"]) {
+            await a.eval(`app.vault.read(${file(f)}).then(t=>{window.__read=t})`)
+            await w.change(f, (t) => t.replace("世界", "世界和平"))
+            await w.same("the other's change", f, (t) => t.includes("世界和平"))
+            await a.eval(`app.vault.modify(${file(f)}, window.__read+"程序\\n").then(()=>1)`)
+            await w.same(`both changes in ${f}`, f, (t) => count(t, "世界和平") === 1 && t.endsWith("三\n程序\n"))
+            // It brings back the older text on purpose, as File recovery does.
+            await a.eval(`app.vault.modify(${file(f)}, window.__read).then(()=>1)`)
+            await w.same(`older text in ${f}`, f, (t) => t === `${f === NOTE ? "- [ ] 任务\n" : ""}${START}一\n二\n三\n`)
+        }
+        // A canvas card with the note, edited while the other person types.
+        await a.open("板.canvas", "'split'")
+        const node = "[...app.workspace.getLeavesOfType('canvas')[0].view.canvas.nodes.values()][0]"
+        await w.until("card", () => a.eval(`!!${node}?.child?.file`))
+        await a.eval(`${node}.startEditing()`)
+        const card = `${node}.child.editMode.editor`
+        await w.until("card editor", () => a.eval(`!!${card}`))
+        await a.eval(`${card}.replaceRange("卡片很长的一段话", {line: 0, ch: 6})`)
+        await w.change(NOTE, (t) => `${t}乙同时\n`)
+        await w.same("card and the other's text", NOTE, (t) => count(t, "卡片") === 1 && count(t, "乙同时") === 1)
+        // The card, still dirty, saves again from its old text.
+        await a.eval(`${card}.replaceRange("再", {line: 0, ch: 6})`)
+        await a.eval(`(async()=>{const c=${node}.child;c.dirty=true;await c.save(c.editMode.editor.getValue(),true)})().then(()=>1)`)
+        await w.same("second save of the card", NOTE, (t) => count(t, "再卡片") === 1 && count(t, "乙同时") === 1)
+        await w.sleep(2500)
+        // Correcting a typo in the card, and typing there beside a reading view while the other person writes.
+        for (const [from, to] of [["", "teh"], ["teh", "te"], ["te", "t"], ["t", "th"], ["th", "the "]]) {
+            await a.eval(`${card}.replaceRange(${JSON.stringify(to)}, {line: 0, ch: 6}, {line: 0, ch: ${6 + from.length}})`)
+            await w.sleep(30)
+        }
+        await w.same("typo corrected", NOTE, (t) => t.startsWith("- [ ] the 再卡片"))
+        await a.eval("(()=>{const l=app.workspace.getLeavesOfType('markdown')[0];const s=l.getViewState();s.state.mode='preview';return l.setViewState(s).then(()=>1)})()")
+        for (let i = 0; i < 6; i++) {
+            await a.eval(`${card}.replaceRange("读${i}", {line: 0, ch: 6})`)
+            await w.change(NOTE, (t) => `${t}旁${i}\n`)
+        }
+        await w.sleep(2500)
+        await w.same("card beside a reading view", NOTE, (t) => [0, 1, 2, 3, 4, 5].every((i) => count(t, `读${i}`) === 1 && count(t, `旁${i}`) === 1))
+        const text = await w.same("still both", NOTE, (t) => count(t, "卡片") === 1 && count(t, "乙同时") === 1)
+        assert.equal(await a.eval("app.workspace.getLeavesOfType('markdown')[0].view.editor.getValue()"), text)
+        assert.deepEqual(a.diskWrites("关.md"), [])
+    },
+
+    /** A folder shared before, on a computer where `teamtypev` is missing or too old. */
+    async unusable(w) {
+        w.write("a", ".teamtypev/config", "")
+        w.write("a", NOTE, START)
+        w.write("a", "关.md", START)
+        const a = await w.obsidian("a")
+        for (const [command, status] of [["no-such-teamtypev", "cannot run"], ["/bin/false", "not running"]]) {
+            await a.eval(`app.plugins.plugins.teamtypev.settings.command=${JSON.stringify(command)}`)
+            await w.until(status, async () => (await a.status()).includes(status))
+            await a.open(NOTE)
+            await a.cursorTo(0)
+            await a.type(status)
+            await w.until("saved", () => w.read("a", NOTE).startsWith(status))
+            await a.eval(`app.vault.modify(app.vault.getAbstractFileByPath("关.md"), ${JSON.stringify(status)}).then(()=>1)`)
+            assert.equal(w.read("a", "关.md"), status)
+        }
+    },
+
+    /** Obsidian's settings, plugins included, must not reach others. */
+    async settings(w) {
+        w.write("a", NOTE, START)
+        w.write("a", ".gitignore", "*.tmp.md")
+        w.write("a", "草稿.tmp.md", "草稿\n")
+        const a = await w.obsidian("a")
+        await w.until("message", async () => (await a.notices()).includes("Obsidian settings"))
+        await a.eval("app.commands.executeCommandById('teamtypev:keep-private')")
+        await w.until("ignored", () => w.read("a", ".gitignore") === "*.tmp.md\n.obsidian/\n.trash/\n")
+        await w.share()
+        await w.until("joined", () => w.exists("b", NOTE))
+        await a.connected()
+        // An ignored note is an ordinary one.
+        await a.open("草稿.tmp.md")
+        await a.cursorTo(0)
+        await a.type("我的")
+        await w.until("saved", () => w.read("a", "草稿.tmp.md") === "我的草稿\n")
+        assert.equal(await a.isShared("草稿.tmp.md"), false)
+        assert.ok(!(await a.notices()).includes("cannot share"))
+        await w.sleep(1000)
+        assert.deepEqual([w.exists("b", ".obsidian"), w.exists("b", "草稿.tmp.md")], [false, false])
+    },
+    /** Random actions for 25 s; everything either person added must be there exactly once. `SEED` repeats a run. */
+    async chaos(w) {
+        const seed = Number(process.env.SEED ?? Date.now() % 100000)
+        let state = seed + 1
+        const random = (n) => (state = (state * 48271) % 2147483647) % n
+        const files = ["一.md", "二.md"]
+        const board = {nodes: files.map((file, i) => ({id: `${i}`, type: "file", file, x: i * 600, y: 0, width: 500, height: 500})), edges: []}
+        const {a} = await begin(w, {...Object.fromEntries(files.map((f) => [f, "头\n中\n尾\n"])), "板.canvas": JSON.stringify(board)})
+        await a.open("板.canvas")
+        const nodes = "[...app.workspace.getLeavesOfType('canvas')[0].view.canvas.nodes.values()]"
+        await w.until("cards", () => a.eval(`${nodes}.every(n=>n.child?.file)`))
+        await a.eval("app.workspace.activeLeaf.setPinned(true)")
+        await a.open(files[0], "'split'")
+        const added = {[files[0]]: [], [files[1]]: []}
+        const log = []
+        let n = 0
+        const token = (file, who) => {
+            const text = `${who}${n++}；`
+            added[file].push(text)
+            return text
+        }
+        // Not `activeEditor`, which can be a card of the canvas.
+        const active = () => a.eval("app.workspace.activeLeaf.view.file?.path")
+        const mode = () => a.eval("app.workspace.activeLeaf.view.getMode?.()")
+        const setMode = (m) => a.eval(`(()=>{const l=app.workspace.activeLeaf;const s=l.getViewState();s.state.mode='${m}';return l.setViewState(s).then(()=>1)})()`)
+        const actions = {
+            async type() {
+                if ((await mode()) !== "source") return
+                const file = await active()
+                await a.eval(`(()=>{const e=app.workspace.activeLeaf.view.editor;e.focus();const l=${random(1000)}%e.lineCount();e.setCursor(l,e.getLine(l).length)})()`)
+                for (let i = 0; i <= random(4); i++) await a.type(token(file, "甲"))
+            },
+            async other() {
+                const file = files[random(2)]
+                const text = token(file, "乙")
+                const at = random(1000)
+                await w.change(file, (t) => {
+                    const lines = t.split("\n")
+                    lines[at % lines.length] += text
+                    return lines.join("\n")
+                })
+            },
+            async program() {
+                const file = files[random(2)]
+                await a.eval(`app.vault.process(app.vault.getAbstractFileByPath("${file}"), (t) => t + ${JSON.stringify(token(file, "程"))}).then(()=>1)`)
+            },
+            async card() {
+                const i = random(2)
+                const card = `${nodes}[${i}].child?.editMode?.editor`
+                // Until a card has loaded its note, typing in it would replace the note.
+                if (await a.eval(`${nodes}[${i}].child?.lastSavedData==null`)) return
+                if (!(await a.eval(`!!${card}`))) return a.eval(`${nodes}[${i}].startEditing()&&1`).then(() => w.sleep(200)) // it takes the focus late
+                await a.eval(`(()=>{const e=${card};const l=${random(1000)}%e.lineCount();e.replaceRange(${JSON.stringify(token(files[i], "卡"))},{line:l,ch:e.getLine(l).length})})()`)
+            },
+            open: () => a.open(files[random(2)], ["false", "false", "'tab'", "'split'"][random(4)]),
+            close: () => a.eval("(()=>{const l=app.workspace.getLeavesOfType('markdown');if(l.length>1&&l.includes(app.workspace.activeLeaf))app.workspace.activeLeaf.detach()})()"),
+            read: async () => setMode((await mode()) === "source" ? "preview" : "source"),
+            wait: () => w.sleep(random(2500)),
+            async disconnect() {
+                await w.sleep(300) // else an edit that was not answered yet may appear twice, see DESIGN.md
+                await a.eval("app.plugins.plugins.teamtypev.session.rpc?.proc.kill()&&1")
+            },
+        }
+        const often = ["type", "type", "type", "type", "other", "other", "other", "program", "card", "card", "card", "open", "open", "close", "read", "read", "wait"]
+        for (const end = Date.now() + 25000; Date.now() < end;) {
+            const name = random(60) ? often[random(often.length)] : "disconnect"
+            log.push(`${name} ${await active()} ${await mode()} ${n}`)
+            await actions[name]()
+        }
+        await a.connected()
+        try {
+            for (const file of files) {
+                const all = (t) => added[file].every((x) => t.includes(x))
+                const text = await w.same(`everything in ${file}`, file, all)
+                for (const x of added[file]) assert.equal(count(text, x), 1, `${x} once in ${file}`)
+            }
+            await w.sleep(2500)
+            for (const file of files) assert.ok(added[file].every((x) => count(w.read("b", file), x) === 1), `${file} stays`)
+        } catch (e) {
+            for (const file of files) for (const x of added[file]) if (count(w.read("b", file), x) !== 1) e.message += `\n${x} is ${count(w.read("b", file), x)} times in ${file}`
+            throw new Error(`SEED=${seed}: ${e.message}\n${log.slice(-400).join(", ")}`)
+        }
+    },
+}
