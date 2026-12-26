@@ -171,8 +171,8 @@ async function world(name) {
                 notices: () => c.eval("[...document.querySelectorAll('.notice')].map(n=>n.innerText).join('\\n')"),
                 /** Also those that are gone. */
                 allNotices: () => c.eval("window.__notices.join('\\n')"),
-                /** Opens `file` in the tab in front, or a new one, as a click in the file list does. */
-                open: (file, where = "false") => c.eval(`app.workspace.getLeaf(${where}).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(file)}), {active:true}).then(()=>1)`),
+                /** Opens `file` in the tab in front, or a new one, as a click in the file list does, which also gives the window the focus back from the trust dialog's. */
+                open: (file, where = "false") => c.eval(`window.dispatchEvent(new Event("focus"));app.workspace.getLeaf(${where}).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(file)}), {active:true}).then(()=>1)`),
                 shared: (file) => until(`${who} shares ${file}`, () => o.isShared(file)),
                 isShared: (file) => c.eval(`!!app.plugins.plugins.teamtypev.session.docs.get(app.vault.adapter.getBasePath()+"/"+${JSON.stringify(file)})?.live`),
                 text: () => c.eval("app.workspace.activeEditor.editor.getValue()"),
