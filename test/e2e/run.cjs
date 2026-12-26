@@ -9,7 +9,7 @@ const {spawn} = require("child_process")
 const scenarios = require("./scenarios.cjs")
 const {world} = require("./world.cjs")
 
-const LIMIT_MS = 180000
+const LIMIT_MS = 240000
 const [flag, only] = process.argv.slice(2)
 if (flag === "--one") {
     let w

@@ -119,7 +119,7 @@ async function world(name) {
         daemon: (who) => run(`daemon-${who}`, teamtypev, who === "a" ? ["share", "--show-secret-address", "--no-join-code", "--username", "甲"] : ["join", "--username", "乙"], {cwd: dir[who]}),
         async share() {
             const daemons = {a: w.daemon("a")}
-            const peer = await until("share address", () => /peer=\S+/.exec(fs.readFileSync(path.join(work, "daemon-a.log"), "utf8"))?.[0])
+            const peer = await until("share address", () => /peer=\S+/.exec(fs.readFileSync(path.join(work, "daemon-a.log"), "utf8"))?.[0], 60000)
             w.write("b", ".teamtypev/config", `${peer}\n`)
             daemons.b = w.daemon("b")
             return daemons
@@ -185,6 +185,7 @@ async function world(name) {
         },
         /** What the plugin and the tabs hold, to explain a failure. */
         async state() {
+            for (const f of fs.readdirSync(work).filter((f) => f.startsWith("daemon-"))) console.error(`-- ${f}:\n${fs.readFileSync(path.join(work, f), "utf8").replace(/peer=\S+/g, "peer=…").slice(-2500)}`)
             for (const [who, o] of Object.entries(obsidians)) {
                 const state = `(()=>{const s=app.plugins.plugins.teamtypev?.session;const tabs=[];app.workspace.iterateAllLeaves(l=>{const v=l.view;if(v.editor)tabs.push({file:v.file?.path,shared:s?.pathOf(v.editor.cm),disk:v.lastSavedData,text:v.editor.getValue()})});return JSON.stringify({connected:!!s?.rpc,refused:[...s?.refused??[]],moving:[...s?.moving??[]],queues:[...s?.queues.keys()??[]],tabs,notices:[...document.querySelectorAll('.notice')].map(n=>n.innerText)},null,1)})()`
                 console.error(`-- ${who}:`, await Promise.race([o.eval(state), sleep(2000)]).catch((e) => e.message))

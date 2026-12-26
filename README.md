@@ -21,7 +21,7 @@ Lines like `this` with commands go into a terminal, on a Mac the app Terminal: p
 
 2. Choose the folder to share.
    - To share your notes: your vault's folder.
-   - To join someone: create an empty folder, and join first (step 2 of "Use"). Then in Obsidian, choose "Open folder as vault" and pick that folder.
+   - To join someone: ask them to do step 1 of "Use" first. Then create an empty folder and join (step 2 of "Use"). Then in Obsidian, choose "Open folder as vault" and pick that folder.
 3. Download `teamtypev-obsidian.zip` from the [latest release](https://github.com/SichangHe/teamtypev-obsidian/releases/latest) and unpack it. You get a folder `teamtypev`.
 4. Open the vault's folder, then the folder `.obsidian` in it. It is hidden: on a Mac, press Cmd+Shift+. in Finder to see it. Create a folder `plugins` there if there is none, and move `teamtypev` into it.
 5. In Obsidian, open Settings → Community plugins, turn community plugins on, then turn on TeamTypeV. Restart Obsidian if it is not listed.
@@ -32,7 +32,7 @@ Everyone installs the plugin in their own vault. It is not shared.
 
 1. **Before you share**, press Cmd+P (Ctrl+P on Linux) and run "TeamTypeV: Keep my settings and deleted notes private". It adds `.obsidian/` and `.trash/` to `.gitignore`. Without it, others receive your settings, your plugins and the notes in Obsidian's trash.
 
-   This also protects the people who join, if you run it before they do. When you join, ask the other person whether they did.
+   **When you join**, ask the other person first whether they have done this, and join only after they have. It then protects your settings too.
 2. In a terminal, type `cd` and a space, drag the vault's folder into the window, and press Return. Then:
    - to share: `~/.local/bin/teamtypev share`. The first time, it asks whether to share this folder: type `y` and press Return. It prints a code for the other person.
    - to join: `~/.local/bin/teamtypev join CODE`, with the code you got.
@@ -63,5 +63,5 @@ If `teamtypev` is not in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` or 
 
 - `npm ci`, `npm run build` (writes `main.js`), `npm test` (without Obsidian)
 - `npm run package`: `dist/teamtypev-obsidian.zip` for a release, whose tag is the version in `manifest.json`
-- `npm run e2e` (Linux): real daemons and real Obsidians, see `test/e2e/run.cjs`
+- `npm run e2e` (Linux, Mac): real daemons and real Obsidians, see `test/e2e/run.cjs`
 - how it works: [DESIGN.md](DESIGN.md)

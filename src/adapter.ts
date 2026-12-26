@@ -13,6 +13,12 @@ export interface VaultAdapter extends FileSystemAdapter {
     reconcileInternalFile(p: string): Promise<void>
 }
 
+/** Obsidian's File recovery, which it does not document. */
+export interface FileRecovery {
+    /** Keeps `data` as a version of `p`: right after restoring it with `adapter.write`, or because saving it failed. */
+    forceAdd(p: string, data: string): Promise<void>
+}
+
 /** Who saves a file, if not a program: the text it wrote is made from `base`, if it is a tab maybe from a later one. */
 export interface Saving {
     base: string
@@ -25,7 +31,7 @@ export interface Saving {
  * daemon notices them: its protocol has no requests for them.
  * `saving`: whose save the `write` being called is, if not a program's. Returns the function that undoes this.
  */
-export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: string) => string, saving: () => Saving | undefined): () => void {
+export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: string) => string, saving: () => Saving | undefined, recovery: FileRecovery | undefined): () => void {
     const own = {
         read: adapter.read.bind(adapter),
         readBinary: adapter.readBinary.bind(adapter),
@@ -40,6 +46,8 @@ export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: st
     }
     const isShared = (p: string) => session.text(abs(p)) !== undefined
     const canChange = (p: string) => p.endsWith(".md") && session.canShare(abs(p))
+    /** What `write` last wrote, unless a write began after it. */
+    let written: {p: string; data: string} | undefined
     /** False if Obsidian must do it on the disk. */
     const viaDaemon = async (p: string, data: string) => {
         const saver = saving()
@@ -66,8 +74,9 @@ export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: st
             return data
         },
         write: async (p, data, options) => {
-            if (await viaDaemon(p, data)) return
-            await own.write(p, data, options)
+            written = undefined
+            if (!(await viaDaemon(p, data))) await own.write(p, data, options)
+            written = {p, data}
             if (IGNORE_FILES.includes(path.basename(p))) session.forgetRefused()
         },
         process: async (p, change, options) => {
@@ -90,7 +99,17 @@ export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: st
         const plain = own[name as keyof typeof own] as (...args: unknown[]) => unknown
         ;(adapter as any)[name] = (...args: unknown[]) => (session.isActive() ? (hook as typeof plain) : plain)(...args)
     }
+    if (recovery) {
+        const {forceAdd} = recovery
+        recovery.forceAdd = async (p, data) => {
+            const isRestored = session.isActive() && p.endsWith(".md") && written?.p === p && written.data === data
+            // `write` took the restored version for an old text that a program saves, and kept what is newer.
+            if (isRestored) await hooked.process(p, () => data)
+            await forceAdd.call(recovery, p, data)
+        }
+    }
     return () => {
+        if (recovery) delete (recovery as Partial<FileRecovery>).forceAdd
         for (const name of Object.keys(own)) delete (adapter as any)[name]
     }
 }

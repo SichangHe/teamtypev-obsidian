@@ -138,7 +138,7 @@ export class Session {
             return lost
         }
         // A daemon that opens a file must already see what was written to disk without it.
-        await Promise.all(this.diskWrites)
+        await Promise.allSettled(this.diskWrites)
         if (this.stopped) {
             rpc.close()
             return new Lost("stopped")
@@ -437,8 +437,7 @@ export class Session {
         const doc = this.docs.get(path)!
         const written = toText(data.replace(/\r\n?/g, "\n"))
         if (!saver) {
-            // Exactly an earlier text is one brought back, such as from File recovery.
-            this.edit(doc, isIn(doc.recent, written) || isIn(doc.written, written) ? mergeInto(doc.text, [doc.text], written) : this.fromProgram(doc, written))
+            this.edit(doc, this.fromProgram(doc, written))
             doc.written = [...doc.written, written].slice(-N_WRITTEN)
         } else if (!saver.isTab) this.merge(path, saver.base, data)
         else if (!isIn(doc.recent, written)) this.edit(doc, mergeInto(doc.text, [doc.text, ...doc.recent, toText(saver.base)], written))
@@ -574,9 +573,7 @@ export class Session {
             const current = toText(disk)
             const last = saver ? saver.base : known.written
             const later = saver && !saver.isTab ? [] : known.texts.slice(saver ? known.texts.indexOf(saver.base) + 1 : 0)
-            // A program that writes exactly an earlier text brings it back, such as from File recovery.
-            const isRestored = !saver && known.texts.includes(data)
-            const bases = last === disk || isRestored ? [current] : [toText(last ?? disk), ...later.map(toText)]
+            const bases = last === disk ? [current] : [toText(last ?? disk), ...later.map(toText)]
             return mergeInto(current, bases, written).apply(current).toString()
         }
         const text = await this.enqueue(path, async () => {

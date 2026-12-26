@@ -310,9 +310,18 @@ module.exports = {
             await w.same("the other's change", f, (t) => t.includes("世界和平"))
             await a.eval(`app.vault.modify(${file(f)}, window.__read+"程序\\n").then(()=>1)`)
             await w.same(`both changes in ${f}`, f, (t) => count(t, "世界和平") === 1 && t.endsWith("三\n程序\n"))
-            // It brings back the older text on purpose, as File recovery does.
+            // It saves what it read, unchanged, after others typed.
+            const now = await w.same("before", f, () => true)
             await a.eval(`app.vault.modify(${file(f)}, window.__read).then(()=>1)`)
-            await w.same(`older text in ${f}`, f, (t) => t === `${f === NOTE ? "- [ ] 任务\n" : ""}${START}一\n二\n三\n`)
+            await w.sleep(1000)
+            await w.same(`others' text stays in ${f}`, f, (t) => t === now)
+            // File recovery brings that version back, though the note has changed often since.
+            await a.eval(`(async()=>{for(let i=0;i<250;i++)await app.vault.process(${file(f)},t=>t+i%10)})()`)
+            await a.eval(`(async()=>{const r=app.internalPlugins.getEnabledPluginById("file-recovery");await r.forceAdd(${JSON.stringify(f)},window.__read);r.openModal(${JSON.stringify(f)})})()`)
+            await w.until("restore button", () => a.eval(`(()=>{const b=[...document.querySelectorAll(".modal button")].find(b=>/restore/i.test(b.innerText));b?.click();return !!b})()`))
+            await w.same(`older version of ${f}`, f, (t) => t === `${f === NOTE ? "- [ ] 任务\n" : ""}${START}一\n二\n三\n`)
+            await a.eval(`document.querySelector(".modal-close-button")?.click()`)
+            await w.until("closed", () => a.eval(`!document.querySelector(".modal-container")`))
         }
         // A canvas card with the note, edited while the other person types.
         await a.open("板.canvas", "'split'")

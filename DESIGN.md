@@ -37,6 +37,7 @@ Obsidian's file operations (`src/adapter.ts`)
 - writing it is a `save` request: the daemon writes the file
   - a tab's autosave repeats a recent text, so there is nothing to add; `writeData` (Obsidian internal) tells it apart
   - other texts come from programs and may be made from an older text: what they change against the closest recent text is applied to the current one (`mergeInto`)
+  - so a program that saves an old text unchanged does not take back what others typed since; File recovery does mean to, and is told apart by its `forceAdd` right after the write (`hookAdapter`)
 - cards: notes shown on a canvas or embedded in another note (`hookCards`)
   - Obsidian tells tabs and cards of the same file each other's text as a whole (`quick-preview`), so the last one wins and drops what the other just typed
   - so the plugin remembers the text each card last showed; what was typed since then is merged as made from it, and the card gets the shared text back
