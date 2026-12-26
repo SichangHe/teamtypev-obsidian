@@ -140,9 +140,9 @@ async function world(name) {
             const proc = run(`obsidian-${who}`, cmd, args, {env: isMac ? process.env : {...process.env, XDG_CONFIG_HOME: cfg, DISPLAY: display}})
             const c = await until("obsidian window", () => connect(fs.readFileSync(path.join(cfg, "obsidian/DevToolsActivePort"), "utf8").split("\n")[0]), 40000)
             await c.send("Emulation.setFocusEmulationEnabled", {enabled: true})
-            // A message may be gone before a slow computer looks for it.
-            await c.eval("window.__notices=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.notice'))if(!window.__notices.includes(n.innerText))window.__notices.push(n.innerText)}).observe(document,{childList:true,subtree:true});1")
-            await until("obsidian ready", () => c.eval("!!app.plugins && !!app.workspace.layoutReady"))
+            // A message may be gone before a slow computer looks for it. Obsidian may load its page twice.
+            const logNotices = "(()=>{if(window.__notices)return;window.__notices=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.notice'))if(!window.__notices.includes(n.innerText))window.__notices.push(n.innerText)}).observe(document,{childList:true,subtree:true})})()"
+            await until("obsidian ready", () => c.eval(`${logNotices};!!app.plugins && !!app.workspace.layoutReady`))
             // Obsidian asks whether to trust a vault that comes with plugins.
             if (w.openFirst) await c.eval(`app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(w.openFirst)})).then(()=>1)`)
             await until("trust dialog", () => c.eval("(()=>{const b=[...document.querySelectorAll('.mod-trust-folder button')].find(b=>b.innerText.startsWith('Trust'));b?.click();return !!b})()"))
