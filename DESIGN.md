@@ -38,6 +38,7 @@ Obsidian's file operations (`src/adapter.ts`)
   - a tab's autosave repeats a recent text, so there is nothing to add; `writeData` (Obsidian internal) tells it apart
   - other texts come from programs and may be made from an older text: what they change against the closest recent text is applied to the current one (`mergeInto`)
   - so a program that saves an old text unchanged does not take back what others typed since; File recovery does mean to, and is told apart by its `forceAdd` right after the write (`hookAdapter`)
+  - rare flaw: two quick writes of a program with a tiny edit of someone else between them can repeat that edit; the closest text is a guess
 - cards: notes shown on a canvas or embedded in another note (`hookCards`)
   - Obsidian tells tabs and cards of the same file each other's text as a whole (`quick-preview`), so the last one wins and drops what the other just typed
   - so the plugin remembers the text each card last showed; what was typed since then is merged as made from it, and the card gets the shared text back
@@ -61,5 +62,5 @@ ignored files
 - `.trash/` too: it holds deleted notes
 - the daemon decides; a refused file is left to Obsidian until the next connection or change of an ignore file
 
-tests: `test/e2e/scenarios.cjs`, with `strace` to check that Obsidian never writes shared notes
+tests: `test/e2e/scenarios.cjs`, with `strace` on Linux to check that Obsidian never writes shared notes; `.github/workflows/test.yml` runs them on Linux and on Intel and Apple Macs
 - `chaos` does random things from both sides for 25 s and checks that each typed word is there exactly once; `SEED=n` repeats a run, though not its timing

@@ -310,13 +310,18 @@ module.exports = {
             await w.same("the other's change", f, (t) => t.includes("世界和平"))
             await a.eval(`app.vault.modify(${file(f)}, window.__read+"程序\\n").then(()=>1)`)
             await w.same(`both changes in ${f}`, f, (t) => count(t, "世界和平") === 1 && t.endsWith("三\n程序\n"))
-            // It saves what it read, unchanged, after others typed.
+            // It saves what it read, unchanged, long after, when others and this person wrote more.
+            await a.eval(`(async()=>{for(let i=0;i<${f === NOTE ? 250 : 20};i++)await app.vault.process(${file(f)},t=>t+i%10)})()`)
             const now = await w.same("before", f, () => true)
             await a.eval(`app.vault.modify(${file(f)}, window.__read).then(()=>1)`)
             await w.sleep(1000)
             await w.same(`others' text stays in ${f}`, f, (t) => t === now)
+            // Keeping a copy, as Obsidian does before it might lose one, changes nothing.
+            await a.eval(`(async()=>{const f=${file(f)};const t=await app.vault.read(f);await app.vault.modify(f,t);setTimeout(()=>app.internalPlugins.getEnabledPluginById("file-recovery").forceAdd(f.path,t),50)})()`)
+            await w.change(f, (t) => `${t}乙又写\n`)
+            await w.sleep(1000)
+            await w.same("a copy changes nothing", f, (t) => t === `${now}乙又写\n`)
             // File recovery brings that version back, though the note has changed often since.
-            await a.eval(`(async()=>{for(let i=0;i<250;i++)await app.vault.process(${file(f)},t=>t+i%10)})()`)
             await a.eval(`(async()=>{const r=app.internalPlugins.getEnabledPluginById("file-recovery");await r.forceAdd(${JSON.stringify(f)},window.__read);r.openModal(${JSON.stringify(f)})})()`)
             await w.until("restore button", () => a.eval(`(()=>{const b=[...document.querySelectorAll(".modal button")].find(b=>/restore/i.test(b.innerText));b?.click();return !!b})()`))
             await w.same(`older version of ${f}`, f, (t) => t === `${f === NOTE ? "- [ ] 任务\n" : ""}${START}一\n二\n三\n`)

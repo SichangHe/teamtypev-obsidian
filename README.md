@@ -55,9 +55,11 @@ If `teamtypev` is not in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` or 
 
 - Notes with Windows line endings, attachments and canvases are not edited live. They sync when they are saved. Ignored files do not sync.
 - What you type in a note's card on a canvas is shared live only if the note is also open in a tab, otherwise when Obsidian saves it, 2 seconds later.
+- When another plugin puts back an earlier text of a note after others changed it, their changes stay and the earlier text may not come back. Obsidian's File recovery does bring it back.
 - If someone deletes a note that you have open, TeamTypeV brings it back empty.
 - If `teamtypev` crashes right after you type, that text can appear twice.
-- Not tested on macOS yet, only on Linux. Needs Obsidian 1.16.2 or later.
+- On a Mac, `teamtypev` of Dec 24, 2026 does not start (`path must be shorter than SUN_LEN`) if the path of the shared folder is longer than about 70 letters, or 23 Chinese characters. Share a folder that is less deep.
+- Needs Obsidian 1.16.2 or later.
 
 ## Develop
 

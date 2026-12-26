@@ -15,7 +15,7 @@ export interface VaultAdapter extends FileSystemAdapter {
 
 /** Obsidian's File recovery, which it does not document. */
 export interface FileRecovery {
-    /** Keeps `data` as a version of `p`: right after restoring it with `adapter.write`, or because saving it failed. */
+    /** Keeps `data` as a version of `p`: right after restoring it with `adapter.write`, or because it may get lost. */
     forceAdd(p: string, data: string): Promise<void>
 }
 
@@ -46,7 +46,7 @@ export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: st
     }
     const isShared = (p: string) => session.text(abs(p)) !== undefined
     const canChange = (p: string) => p.endsWith(".md") && session.canShare(abs(p))
-    /** What `write` last wrote, unless a write began after it. */
+    /** What a program just wrote, until the end of the running task. */
     let written: {p: string; data: string} | undefined
     /** False if Obsidian must do it on the disk. */
     const viaDaemon = async (p: string, data: string) => {
@@ -59,7 +59,7 @@ export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: st
     const hooked: typeof own = {
         ...own,
         read: async (p) => {
-            const shared = session.text(abs(p))
+            const shared = session.read(abs(p))
             if (shared !== undefined) return shared
             const text = await own.read(p)
             if (p.endsWith(".md")) session.noteClosed(abs(p), text)
@@ -67,16 +67,21 @@ export function hookAdapter(adapter: VaultAdapter, session: Session, abs: (p: st
         },
         // Obsidian indexes notes with this, and then shows what it read in canvas cards.
         readBinary: async (p) => {
-            const shared = session.text(abs(p))
+            const shared = session.read(abs(p))
             if (shared !== undefined) return new TextEncoder().encode(shared).buffer
             const data = await own.readBinary(p)
             if (p.endsWith(".md")) session.noteClosed(abs(p), new TextDecoder().decode(data))
             return data
         },
         write: async (p, data, options) => {
-            written = undefined
+            const isProgram = !saving()
             if (!(await viaDaemon(p, data))) await own.write(p, data, options)
-            written = {p, data}
+            if (isProgram) {
+                const mine = (written = {p, data})
+                window.setTimeout(() => {
+                    if (written === mine) written = undefined
+                })
+            }
             if (IGNORE_FILES.includes(path.basename(p))) session.forgetRefused()
         },
         process: async (p, change, options) => {

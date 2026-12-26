@@ -44,6 +44,8 @@ interface Doc {
     n_own: number
     /** Latest texts that programs wrote, who may go on from them. */
     written: Text[]
+    /** Latest texts that programs or Obsidian read. A program may write long after, when `recent` has only later ones. */
+    read: Text[]
     live: Live | null
     /** Edits refused in a row. */
     n_refused: number
@@ -70,6 +72,8 @@ const RETRY_MS = 3000
 /** Far more than change within the 2 s after which Obsidian saves. */
 const N_RECENT_TEXTS = 200
 const N_WRITTEN = 50
+/** Obsidian reads a note after each save, so this is 10 min of typing. */
+const N_READ = 300
 const N_CLOSED = 500
 const N_CLOSED_TEXTS = 40
 const MAX_REFUSED = 3
@@ -168,6 +172,13 @@ export class Session {
         return this.docs.get(path)?.text.toString()
     }
 
+    /** As `text`, for a program, which may write later what it made from it. */
+    read(path: string): string | undefined {
+        const doc = this.docs.get(path)
+        if (doc && !doc.read.at(-1)?.eq(doc.text)) doc.read = [...doc.read, doc.text].slice(-N_READ)
+        return doc?.text.toString()
+    }
+
     pathOf(view: EditorView): string | undefined {
         return this.byView.get(view)?.path
     }
@@ -205,7 +216,7 @@ export class Session {
         const [saved, older] = [toText(disk), (this.closed.get(path)?.texts ?? []).map(toText)]
         // Another tab may have brought the editor text that it saved since this one read the file.
         const text = mergeInto(saved, [toText(onDisk), ...older], view.state.doc).apply(saved)
-        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, recent: [text], n_own: 1, written: older, live: null, n_refused: 0}
+        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, recent: [text], n_own: 1, written: older, read: [], live: null, n_refused: 0}
         this.docs.set(path, fresh)
         this.byView.set(view, fresh)
         this.showText(fresh)
@@ -460,7 +471,7 @@ export class Session {
     private fromProgram(doc: Doc, written: Text): ChangeSet {
         // An earlier text, brought back on purpose if only this side made changes since; else maybe just written as read.
         if (isIn(doc.recent.slice(-doc.n_own), written)) return mergeInto(doc.text, [doc.text], written)
-        return mergeInto(doc.text, [doc.text, ...doc.recent, ...doc.written], written)
+        return mergeInto(doc.text, [doc.text, ...doc.recent, ...doc.written, ...doc.read], written)
     }
 
     /** A program changes the text of an open shared file. Returns the new text. */
