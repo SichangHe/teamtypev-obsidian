@@ -284,7 +284,7 @@ module.exports = {
 
         // Windows line endings: edited through the disk, with a message.
         await a.open("win.md", "'tab'")
-        await w.until("message", async () => (await a.notices()).includes("Windows line endings"))
+        await w.until("message", async () => (await a.allNotices()).includes("Windows line endings"))
         await a.cursorTo(0)
         await a.type("行")
         await w.same("still syncs", "win.md", (t) => t.startsWith("行a"))
@@ -323,6 +323,7 @@ module.exports = {
             await w.same("a copy changes nothing", f, (t) => t === `${now}乙又写\n`)
             // File recovery brings that version back, though the note has changed often since.
             await a.eval(`(async()=>{const r=app.internalPlugins.getEnabledPluginById("file-recovery");await r.forceAdd(${JSON.stringify(f)},window.__read);r.openModal(${JSON.stringify(f)})})()`)
+            await w.until("version shown", () => a.eval(`document.querySelector(".modal textarea.file-recovery-text")?.value===window.__read`))
             await w.until("restore button", () => a.eval(`(()=>{const b=[...document.querySelectorAll(".modal button")].find(b=>/restore/i.test(b.innerText));b?.click();return !!b})()`))
             await w.same(`older version of ${f}`, f, (t) => t === `${f === NOTE ? "- [ ] 任务\n" : ""}${START}一\n二\n三\n`)
             await a.send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27})
@@ -385,7 +386,7 @@ module.exports = {
         w.write("a", ".gitignore", "*.tmp.md")
         w.write("a", "草稿.tmp.md", "草稿\n")
         const a = await w.obsidian("a")
-        await w.until("message", async () => (await a.notices()).includes("Obsidian settings"))
+        await w.until("message", async () => (await a.allNotices()).includes("Obsidian settings"))
         await a.eval("app.commands.executeCommandById('teamtypev:keep-private')")
         await w.until("ignored", () => w.read("a", ".gitignore") === "*.tmp.md\n.obsidian/\n.trash/\n")
         await w.share()
@@ -397,7 +398,7 @@ module.exports = {
         await a.type("我的")
         await w.until("saved", () => w.read("a", "草稿.tmp.md") === "我的草稿\n")
         assert.equal(await a.isShared("草稿.tmp.md"), false)
-        assert.ok(!(await a.notices()).includes("cannot share"))
+        assert.ok(!(await a.allNotices()).includes("cannot share"))
         await w.sleep(1000)
         assert.deepEqual([w.exists("b", ".obsidian"), w.exists("b", "草稿.tmp.md")], [false, false])
     },

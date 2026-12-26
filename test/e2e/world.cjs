@@ -140,6 +140,8 @@ async function world(name) {
             const proc = run(`obsidian-${who}`, cmd, args, {env: isMac ? process.env : {...process.env, XDG_CONFIG_HOME: cfg, DISPLAY: display}})
             const c = await until("obsidian window", () => connect(fs.readFileSync(path.join(cfg, "obsidian/DevToolsActivePort"), "utf8").split("\n")[0]), 40000)
             await c.send("Emulation.setFocusEmulationEnabled", {enabled: true})
+            // A message may be gone before a slow computer looks for it.
+            await c.eval("window.__notices=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.notice'))if(!window.__notices.includes(n.innerText))window.__notices.push(n.innerText)}).observe(document,{childList:true,subtree:true});1")
             await until("obsidian ready", () => c.eval("!!app.plugins && !!app.workspace.layoutReady"))
             // Obsidian asks whether to trust a vault that comes with plugins.
             if (w.openFirst) await c.eval(`app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(w.openFirst)})).then(()=>1)`)
@@ -160,6 +162,8 @@ async function world(name) {
                 status: () => c.eval("document.querySelector('.status-bar').innerText"),
                 connected: () => until(`${who} connected`, async () => (await o.status()).includes("TeamTypeV: connected")),
                 notices: () => c.eval("[...document.querySelectorAll('.notice')].map(n=>n.innerText).join('\\n')"),
+                /** Also those that are gone. */
+                allNotices: () => c.eval("window.__notices.join('\\n')"),
                 /** Opens `file` in the tab in front, or a new one, as a click in the file list does. */
                 open: (file, where = "false") => c.eval(`app.workspace.getLeaf(${where}).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(file)}), {active:true}).then(()=>1)`),
                 shared: (file) => until(`${who} shares ${file}`, () => o.isShared(file)),
@@ -187,7 +191,7 @@ async function world(name) {
         async state() {
             for (const f of fs.readdirSync(work).filter((f) => f.startsWith("daemon-"))) console.error(`-- ${f}:\n${fs.readFileSync(path.join(work, f), "utf8").replace(/peer=\S+/g, "peer=…").slice(-2500)}`)
             for (const [who, o] of Object.entries(obsidians)) {
-                const state = `(()=>{const s=app.plugins.plugins.teamtypev?.session;const tabs=[];app.workspace.iterateAllLeaves(l=>{const v=l.view;if(v.editor)tabs.push({file:v.file?.path,shared:s?.pathOf(v.editor.cm),disk:v.lastSavedData,text:v.editor.getValue()})});return JSON.stringify({connected:!!s?.rpc,refused:[...s?.refused??[]],moving:[...s?.moving??[]],queues:[...s?.queues.keys()??[]],tabs,notices:[...document.querySelectorAll('.notice')].map(n=>n.innerText)},null,1)})()`
+                const state = `(()=>{const s=app.plugins.plugins.teamtypev?.session;const tabs=[];app.workspace.iterateAllLeaves(l=>{const v=l.view;if(v.editor)tabs.push({file:v.file?.path,shared:s?.pathOf(v.editor.cm),disk:v.lastSavedData,text:v.editor.getValue()})});return JSON.stringify({connected:!!s?.rpc,refused:[...s?.refused??[]],moving:[...s?.moving??[]],queues:[...s?.queues.keys()??[]],tabs,notices:window.__notices},null,1)})()`
                 console.error(`-- ${who}:`, await Promise.race([o.eval(state), sleep(2000)]).catch((e) => e.message))
             }
         },
