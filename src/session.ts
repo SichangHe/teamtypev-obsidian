@@ -76,6 +76,9 @@ const N_WRITTEN = 50
 const N_READ = 300
 const N_CLOSED = 500
 const N_CLOSED_TEXTS = 40
+/** Until then, a file that a tab stopped sharing keeps more, up to this size, for programs that read it before. */
+const CLOSED_RECENTLY_MS = 600000
+const MAX_CLOSED_CHARS = 10e6
 const MAX_REFUSED = 3
 const COMPOSITION_POLL_MS = 50
 const GIT_RUNNING = /^Git is running/
@@ -94,7 +97,7 @@ export class Session {
     /** Files or folders being renamed or deleted. */
     private moving = new Set<string>()
     /** Of files not shared by a tab, the latest texts that Obsidian read or wrote, oldest first, and the last it wrote. */
-    private closed = new Map<string, {texts: string[]; written?: string}>()
+    private closed = new Map<string, {texts: string[]; written?: string; isRecent?: boolean}>()
     private diskWrites = new Set<Promise<void>>()
     private stopped = false
     /** When connecting last found no usable daemon. */
@@ -276,7 +279,15 @@ export class Session {
     private drop(doc: Doc) {
         this.docs.delete(doc.path)
         // Programs may still go on from these.
-        for (const t of [...doc.written, ...doc.recent]) this.noteClosed(doc.path, t.toString())
+        const older = [...doc.read, ...doc.written, ...doc.recent].map(String)
+        const n_max = Math.max(N_CLOSED_TEXTS, Math.min(older.length, Math.floor(MAX_CLOSED_CHARS / (doc.text.length + 1))))
+        const known = {texts: [...new Set(older)].slice(-n_max), isRecent: true}
+        this.closed.delete(doc.path)
+        this.closed.set(doc.path, known)
+        window.setTimeout(() => {
+            const now = this.closed.get(doc.path)
+            if (now) this.closed.set(doc.path, {...now, texts: now.texts.slice(-N_CLOSED_TEXTS), isRecent: false})
+        }, CLOSED_RECENTLY_MS)
         for (const view of doc.views) {
             this.byView.delete(view)
             this.host.released(view, doc.path, this.savedText(doc))
@@ -601,9 +612,10 @@ export class Session {
 
     /** Obsidian read or wrote a file that is not shared by a tab. */
     noteClosed(path: string, text: string, isWritten = false) {
-        const known = this.closed.get(path) ?? {texts: []}
+        const known: {texts: string[]; written?: string; isRecent?: boolean} = this.closed.get(path) ?? {texts: []}
         this.closed.delete(path)
-        this.closed.set(path, {written: isWritten ? text : known.written, texts: [...known.texts.filter((t) => t !== text), text].slice(-N_CLOSED_TEXTS)})
+        const texts = [...known.texts.filter((t) => t !== text), text]
+        this.closed.set(path, {...known, written: isWritten ? text : known.written, texts: known.isRecent ? texts : texts.slice(-N_CLOSED_TEXTS)})
         if (this.closed.size > N_CLOSED) this.closed.delete(this.closed.keys().next().value!)
     }
 

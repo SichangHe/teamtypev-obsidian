@@ -26,6 +26,43 @@ export interface Change {
 
 /** Bounds the time spent comparing two very different texts; the result is then coarser, never wrong. */
 const DIFF_LIMITS = {scanLimit: 1000, timeout: 200}
+/** Longer parts are compared by lines first, which stays exact for many changes. */
+const BY_LINES_CHARS = 1000
+const LINE_DIFF_LIMITS = {scanLimit: 10000, timeout: 200}
+/** Time to look for the text that a program's text was made from, among hundreds of a large note. */
+const MERGE_MS = 2000
+
+interface Span {
+    fromA: number
+    toA: number
+    fromB: number
+    toB: number
+}
+
+function spans(a: string, b: string): readonly Span[] {
+    let [start, end] = [0, 0]
+    const shorter = Math.min(a.length, b.length)
+    while (start < shorter && a[start] === b[start]) start++
+    while (end < shorter - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+    if (shorter - start - end < BY_LINES_CHARS) return diff(a, b, DIFF_LIMITS)
+    // Each distinct line becomes one character.
+    const ids = new Map<string, number>()
+    const encode = (text: string) => {
+        const [starts, codes] = [[0], [] as string[]]
+        for (const line of text.split(/(?<=\n)/)) {
+            if (!ids.has(line)) ids.set(line, ids.size)
+            codes.push(String.fromCharCode(ids.get(line)!))
+            starts.push(starts.at(-1)! + line.length)
+        }
+        return {starts, codes: codes.join("")}
+    }
+    const [x, y] = [encode(a), encode(b)]
+    if (ids.size > 0xffff) return diff(a, b, DIFF_LIMITS)
+    return diff(x.codes, y.codes, LINE_DIFF_LIMITS).flatMap((c) => {
+        const [fromA, toA, fromB, toB] = [x.starts[c.fromA], x.starts[c.toA], y.starts[c.fromB], y.starts[c.toB]]
+        return diff(a.slice(fromA, toA), b.slice(fromB, toB), DIFF_LIMITS).map((d) => ({fromA: fromA + d.fromA, toA: fromA + d.toA, fromB: fromB + d.fromB, toB: fromB + d.toB}))
+    })
+}
 
 export const toText = (s: string) => Text.of(s.split("\n"))
 
@@ -98,7 +135,7 @@ export function toEdits(before: Text, changes: Change[]): {delta: Delta; after: 
 export function diffTexts(before: Text, after: Text): Change[] {
     if (before.eq(after)) return []
     const out: Change[] = []
-    for (const c of diff(before.toString(), after.toString(), DIFF_LIMITS)) {
+    for (const c of spans(before.toString(), after.toString())) {
         let {fromA, toA, fromB, toB} = c
         if (splitsPair(before, fromA) || splitsPair(after, fromB)) {
             fromA--
@@ -126,7 +163,12 @@ export function mergeInto(current: Text, bases: Text[], written: Text): ChangeSe
     // Deleting counts double: newer text missing from `written` looks deleted.
     const size = (changes: Change[]) => changes.reduce((n, c) => n + 2 * (c.to - c.from) + c.insert.length, 0)
     let [base, own] = [bases[0], diffTexts(bases[0], written)]
+    const end = Date.now() + MERGE_MS
     for (const other of bases.slice(1)) {
+        if (Date.now() > end) break
+        // The difference in length alone is that much.
+        const longer = written.length - other.length
+        if (Math.max(longer, -2 * longer) >= size(own)) continue
         const changes = diffTexts(other, written)
         if (size(changes) < size(own)) [base, own] = [other, changes]
     }

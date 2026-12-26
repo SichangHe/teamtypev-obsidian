@@ -45,6 +45,13 @@ for (let i = 0; i < 5000; i++) {
     const after = cs.apply(a)
     if (after.toString().isWellFormed()) assert.equal(asDaemon(a, transactionChanges(a, cs, after)), after.toString())
 }
+// Long texts are compared by lines, and each change is found.
+for (let i = 0; i < 300; i++) {
+    const lines = Array.from({length: 400}, () => randomText(12))
+    const a = toText(lines.join("\n"))
+    const b = toText(lines.flatMap((l) => (random(4) ? [l] : [[], [l + "你"], [randomText(9), l]][random(3)])).join("\n"))
+    assert.equal(asDaemon(a, diffTexts(a, b)), b.toString())
+}
 const many = toText("a b\n".repeat(1000))
 const all = Array.from({length: 1000}, (_, i) => ({from: i * 4, to: i * 4 + 1, insert: toText("你😀")}))
 assert.equal(toEdits(many, all).length, 100)
@@ -56,6 +63,14 @@ const merged = (current: string, bases: string[], written: string) => mergeInto(
 assert.equal(merged("甲乙 the rest of the note", ["甲乙 the rest of the note", "the rest of the note"], "the rest of the note 丙"), "甲乙 the rest of the note 丙")
 // A canvas card that builds on what it wrote, `long x`, while someone else added `r`.
 assert.equal(merged("T long x r", ["T long x r", "T", "T long x"], "T long x y"), "T long x r y")
+// Every third line of a large note changed from an old copy; others' lines stay, once.
+const rows = Array.from({length: 4000}, (_, i) => `line ${i} ${(i * 7919) % 10007} lorem ipsum`)
+const theirs = rows.flatMap((l, i) => (i % 900 === 5 ? [l, `others ${i}`] : [l]))
+const bullets = (ls: string[]) => ls.map((l, i) => (i % 3 ? l : `- ${l}`))
+const start = Date.now()
+const reformatted = merged(theirs.join("\n"), [theirs.join("\n"), ...Array.from({length: 20}, (_, i) => rows.map((l, j) => (j === i ? `${l}q` : l)).join("\n")), rows.join("\n")], bullets(rows).join("\n"))
+assert.equal(reformatted, bullets(rows).flatMap((l, i) => (i % 900 === 5 ? [l, `others ${i}`] : [l])).join("\n"))
+console.log(`20 bases of ${Math.round(reformatted.length / 1000)} KB: ${Date.now() - start} ms`)
 assert.equal(merged("new text", ["new text", "old"], "new texts"), "new texts")
 
 const remote = [
