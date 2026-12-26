@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Runs every scenario of `scenarios.cjs`, or those named, at the same time in separate processes.
+// Runs every scenario of `scenarios.cjs`, or those named, in separate processes, `E2E_JOBS` at a time (default: all).
 // Usage: OBSIDIAN_DIR=<extracted Obsidian> TEAMTYPEV_BIN=<teamtypev> npm run e2e [-- NAME...]
-// Needs Linux, `Xvfb` and `strace`. Work and logs are in `data/e2e/NAME`; not on NFS, which TeamTypeV refuses.
+// Needs `Xvfb` and `strace` on Linux. On a Mac, `OBSIDIAN_DIR` is `Obsidian.app`. Work and logs are in `data/e2e/NAME`; not on NFS, which TeamTypeV refuses.
 const {spawn} = require("child_process")
 const scenarios = require("./scenarios.cjs")
 const {world} = require("./world.cjs")
@@ -27,7 +27,8 @@ if (flag === "--one") {
 } else {
     const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(scenarios)
     const t0 = Date.now()
-    Promise.all(names.map((name) => new Promise((resolve) => {
+    const waiting = [...names]
+    const one = (name) => new Promise((resolve) => {
         const p = spawn(process.execPath, [__filename, "--one", name], {stdio: ["ignore", "pipe", "pipe"]})
         let out = ""
         for (const s of [p.stdout, p.stderr]) s.on("data", (d) => (out += d))
@@ -35,5 +36,11 @@ if (flag === "--one") {
             console.log(`${code ? "FAIL" : "ok"} ${name} ${Math.round((Date.now() - t0) / 1000)} s${code ? `\n${out}` : ""}`)
             resolve(code)
         })
-    }))).then((codes) => process.exit(codes.some(Boolean) ? 1 : 0))
+    })
+    const worker = async () => {
+        let failed = false
+        while (waiting.length) failed = !!(await one(waiting.shift())) || failed
+        return failed
+    }
+    Promise.all(Array.from({length: Number(process.env.E2E_JOBS ?? names.length)}, worker)).then((failed) => process.exit(failed.some(Boolean) ? 1 : 0))
 }

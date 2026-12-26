@@ -27,7 +27,7 @@ module.exports = {
         const {a} = await begin(w, {[NOTE]: START})
         // Control: the trace does see Obsidian write an ignored file, which is not shared.
         await a.eval(`app.vault.adapter.write(".obsidian/control.json", "{}").then(()=>1)`)
-        await w.until("control write seen", () => a.diskWrites("control.json").length)
+        if (a.diskWrites) await w.until("control write seen", () => a.diskWrites("control.json").length)
         await a.open(NOTE)
         await a.shared(NOTE)
         w.write("b", NOTE, `${START}远程😀一行\n`)
@@ -58,7 +58,7 @@ module.exports = {
         await a.eval(`app.vault.process(app.workspace.getActiveFile(), (t) => "程序\\n" + t).then(()=>1)`)
         await w.same("change by a program", NOTE, (t) => t === `程序\n${settled}`)
         assert.equal(await a.text(), `程序\n${settled}`)
-        assert.deepEqual(a.diskWrites(NOTE), [], "Obsidian never writes the shared file")
+        a.assertNoDiskWrites(NOTE)
         assert.equal(await a.notices(), "")
     },
 
@@ -177,7 +177,7 @@ module.exports = {
         await w.same("back to editing", "一.md", (t) => t === `${all}切换`)
         assert.deepEqual([...new Set(await panes())], [`${all}切换`])
 
-        for (const file of ["一.md", "二.md"]) assert.deepEqual(a.diskWrites(file), [], "Obsidian never writes the shared file")
+        for (const file of ["一.md", "二.md"]) a.assertNoDiskWrites(file)
         await a.eval("app.workspace.detachLeavesOfType('markdown')")
         await w.until("closed", async () => !(await a.isShared("一.md")))
         w.write("b", "一.md", "结束\n")
@@ -248,7 +248,7 @@ module.exports = {
         await w.same("modified", "关.md", (t) => t === "关了\n")
         await vault(`process(${file("关.md")}, (t) => t + "加\\n")`)
         await w.same("processed", "关.md", (t) => t === "关了\n加\n")
-        assert.deepEqual(a.diskWrites("关.md"), [], "Obsidian does not write it")
+        a.assertNoDiskWrites("关.md")
 
         assert.equal(await vault(`create("新.md", "内容😀")`), "新.md")
         await w.same("created", "新.md", (t) => t === "内容😀")
@@ -344,7 +344,7 @@ module.exports = {
         await w.same("card beside a reading view", NOTE, (t) => [0, 1, 2, 3, 4, 5].every((i) => count(t, `读${i}`) === 1 && count(t, `旁${i}`) === 1))
         const text = await w.same("still both", NOTE, (t) => count(t, "卡片") === 1 && count(t, "乙同时") === 1)
         assert.equal(await a.eval("app.workspace.getLeavesOfType('markdown')[0].view.editor.getValue()"), text)
-        assert.deepEqual(a.diskWrites("关.md"), [])
+        a.assertNoDiskWrites("关.md")
     },
 
     /** A folder shared before, on a computer where `teamtypev` is missing or too old. */
@@ -353,7 +353,7 @@ module.exports = {
         w.write("a", NOTE, START)
         w.write("a", "关.md", START)
         const a = await w.obsidian("a")
-        for (const [command, status] of [["no-such-teamtypev", "cannot run"], ["/bin/false", "not running"]]) {
+        for (const [command, status] of [["no-such-teamtypev", "cannot run"], ["false", "not running"]]) {
             await a.eval(`app.plugins.plugins.teamtypev.settings.command=${JSON.stringify(command)}`)
             await w.until(status, async () => (await a.status()).includes(status))
             await a.open(NOTE)

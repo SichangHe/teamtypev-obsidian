@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Two real `teamtypev` daemons, sharer `a` and joiner `b`, and real Obsidians with this plugin on their folders.
+const assert = require("assert/strict")
 const {spawn} = require("child_process")
 const fs = require("fs")
 const path = require("path")
@@ -11,7 +12,10 @@ const {connect} = require("../cdp.cjs")
 
 const root = path.resolve(__dirname, "../..")
 const teamtypev = path.resolve(process.env.TEAMTYPEV_BIN)
-const obsidian = path.resolve(process.env.OBSIDIAN_DIR, "obsidian")
+const isMac = process.platform === "darwin"
+const obsidian = path.resolve(process.env.OBSIDIAN_DIR, isMac ? "Contents/MacOS/Obsidian" : "obsidian")
+/** Else a Mac stops a window that is behind another one. */
+const UNSEEN_WINDOW = ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling"]
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function until(what, f, ms = 20000) {
@@ -87,8 +91,11 @@ async function world(name) {
     }
     const dir = {a: path.join(work, "a"), b: path.join(work, "b")}
     for (const d of Object.values(dir)) fs.mkdirSync(path.join(d, ".teamtypev"), {recursive: true})
-    const xvfb = run("xvfb", "Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24", "-nolisten", "tcp"], {extra: ["pipe"]})
-    const display = await new Promise((r) => xvfb.stdio[3].once("data", (d) => r(`:${String(d).trim()}`)))
+    let display
+    if (!isMac) {
+        const xvfb = run("xvfb", "Xvfb", ["-displayfd", "3", "-screen", "0", "1280x900x24", "-nolisten", "tcp"], {extra: ["pipe"]})
+        display = await new Promise((r) => xvfb.stdio[3].once("data", (d) => r(`:${String(d).trim()}`)))
+    }
 
     const w = {
         dir,
@@ -128,9 +135,9 @@ async function world(name) {
             fs.writeFileSync(path.join(cfg, "obsidian/obsidian.json"), JSON.stringify({vaults: {v: {path: dir[who], ts: 1, open: true}}, updateDisabled: true}))
             const trace = path.join(work, `syscalls-${who}.log`)
             const calls = "openat,rename,renameat,renameat2,unlink,unlinkat,truncate"
-            const proc = run(`obsidian-${who}`, "strace", ["-f", "-qq", "--seccomp-bpf", "-e", `trace=${calls}`, "-o", trace, obsidian, "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0"], {
-                env: {...process.env, XDG_CONFIG_HOME: cfg, DISPLAY: display},
-            })
+            const app = [obsidian, "--remote-debugging-port=0", `--user-data-dir=${path.join(cfg, "obsidian")}`, ...UNSEEN_WINDOW]
+            const [cmd, ...args] = isMac ? app : ["strace", "-f", "-qq", "--seccomp-bpf", "-e", `trace=${calls}`, "-o", trace, ...app, "--no-sandbox", "--disable-gpu"]
+            const proc = run(`obsidian-${who}`, cmd, args, {env: isMac ? process.env : {...process.env, XDG_CONFIG_HOME: cfg, DISPLAY: display}})
             const c = await until("obsidian window", () => connect(fs.readFileSync(path.join(cfg, "obsidian/DevToolsActivePort"), "utf8").split("\n")[0]), 40000)
             await c.send("Emulation.setFocusEmulationEnabled", {enabled: true})
             await until("obsidian ready", () => c.eval("!!app.plugins && !!app.workspace.layoutReady"))
@@ -162,11 +169,14 @@ async function world(name) {
                 cursorToEnd: () => c.eval("(()=>{const e=app.workspace.activeEditor.editor;e.focus();const n=e.lastLine();e.setCursor(n,e.getLine(n).length)})()"),
                 /** As from the keyboard. */
                 type: (text) => c.send("Input.insertText", {text}),
-                undo: () => key("z", 90, 2),
-                /** Obsidian's own changes of `file`, from its system calls. */
-                diskWrites: (file) => fs.readFileSync(trace, "utf8").split("\n").filter((l) => l.includes(octal(file)) && /O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|rename|unlink|truncate/.test(l)),
+                undo: () => key("z", 90, isMac ? 4 : 2),
+                /** Obsidian's own changes of `file`, from its system calls. Not known on a Mac. */
+                diskWrites: isMac ? null : (file) => fs.readFileSync(trace, "utf8").split("\n").filter((l) => l.includes(octal(file)) && /O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|rename|unlink|truncate/.test(l)),
+                assertNoDiskWrites(file) {
+                    if (!isMac) assert.deepEqual(o.diskWrites(file), [], `Obsidian does not write ${file}`)
+                },
                 async quit() {
-                    await c.eval("setTimeout(()=>window.close(),0)&&1")
+                    await c.eval(`setTimeout(()=>${isMac ? "electron.remote.app.quit()" : "window.close()"},0)&&1`)
                     await until("obsidian quit", () => proc.exitCode !== null || proc.signalCode !== null)
                 },
             }

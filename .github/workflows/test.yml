@@ -1,0 +1,45 @@
+name: Test
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      E2E_JOBS: 2
+      OBSIDIAN: https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2
+      TEAMTYPEV: https://github.com/SichangHe/TeamTypeV/releases/download/nightly
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci && npm test
+      - name: Get Obsidian and teamtypev for Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -qy strace xvfb >/dev/null
+          mkdir ../tools && cd ../tools
+          curl -fsSL "$OBSIDIAN/obsidian-1.16.2.tar.gz" | tar -xz
+          curl -fsSL "$TEAMTYPEV/teamtypev-x86_64-linux-static.tar.gz" | tar -xz
+          echo "OBSIDIAN_DIR=$PWD/obsidian-1.16.2" >> "$GITHUB_ENV"
+          echo "TEAMTYPEV_BIN=$(find "$PWD" -name teamtypev -type f)" >> "$GITHUB_ENV"
+      - name: Get Obsidian and teamtypev for Mac
+        if: runner.os == 'macOS'
+        run: |
+          mkdir ../tools && cd ../tools
+          curl -fsSL "$OBSIDIAN/Obsidian-1.16.2.dmg" -o o.dmg
+          hdiutil attach o.dmg -nobrowse -readonly -quiet -mountpoint "$PWD/mnt"
+          ditto mnt/Obsidian.app Obsidian.app
+          hdiutil detach mnt -quiet
+          curl -fsSL "$TEAMTYPEV/teamtypev-universal-apple-darwin.tar.gz" | tar -xz
+          echo "OBSIDIAN_DIR=$PWD/Obsidian.app" >> "$GITHUB_ENV"
+          echo "TEAMTYPEV_BIN=$(find "$PWD" -name teamtypev -type f)" >> "$GITHUB_ENV"
+      - run: npm run e2e
