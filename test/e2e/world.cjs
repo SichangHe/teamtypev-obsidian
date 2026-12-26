@@ -74,7 +74,7 @@ function otherEditor(run, dir) {
 }
 
 async function world(name) {
-    const work = path.join(root, "data", "e2e", name)
+    const work = path.join(path.resolve(process.env.E2E_DIR ?? path.join(root, "data/e2e")), name)
     fs.rmSync(work, {recursive: true, force: true})
     const procs = []
     const obsidians = {}

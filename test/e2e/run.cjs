@@ -4,7 +4,7 @@
 
 // Runs every scenario of `scenarios.cjs`, or those named, in separate processes, `E2E_JOBS` at a time (default: all).
 // Usage: OBSIDIAN_DIR=<extracted Obsidian> TEAMTYPEV_BIN=<teamtypev> npm run e2e [-- NAME...]
-// Needs `Xvfb` and `strace` on Linux. On a Mac, `OBSIDIAN_DIR` is `Obsidian.app`. Work and logs are in `data/e2e/NAME`; not on NFS, which TeamTypeV refuses.
+// Needs `Xvfb` and `strace` on Linux. On a Mac, `OBSIDIAN_DIR` is `Obsidian.app`. Work and logs are in `E2E_DIR/NAME` (default: `data/e2e/NAME`), which must be short on a Mac; not on NFS, which TeamTypeV refuses.
 const {spawn} = require("child_process")
 const scenarios = require("./scenarios.cjs")
 const {world} = require("./world.cjs")

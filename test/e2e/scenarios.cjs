@@ -320,7 +320,7 @@ module.exports = {
             await a.eval(`(async()=>{const r=app.internalPlugins.getEnabledPluginById("file-recovery");await r.forceAdd(${JSON.stringify(f)},window.__read);r.openModal(${JSON.stringify(f)})})()`)
             await w.until("restore button", () => a.eval(`(()=>{const b=[...document.querySelectorAll(".modal button")].find(b=>/restore/i.test(b.innerText));b?.click();return !!b})()`))
             await w.same(`older version of ${f}`, f, (t) => t === `${f === NOTE ? "- [ ] 任务\n" : ""}${START}一\n二\n三\n`)
-            await a.eval(`document.querySelector(".modal-close-button")?.click()`)
+            await a.send("Input.dispatchKeyEvent", {type: "rawKeyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27})
             await w.until("closed", () => a.eval(`!document.querySelector(".modal-container")`))
         }
         // A canvas card with the note, edited while the other person types.

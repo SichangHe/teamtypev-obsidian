@@ -42,4 +42,4 @@ jobs:
           curl -fsSL "$TEAMTYPEV/teamtypev-universal-apple-darwin.tar.gz" | tar -xz
           echo "OBSIDIAN_DIR=$PWD/Obsidian.app" >> "$GITHUB_ENV"
           echo "TEAMTYPEV_BIN=$(find "$PWD" -name teamtypev -type f)" >> "$GITHUB_ENV"
-      - run: npm run e2e
+      - run: E2E_DIR=$RUNNER_TEMP/e npm run e2e
