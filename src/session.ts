@@ -78,7 +78,20 @@ const N_CLOSED = 500
 const N_CLOSED_TEXTS = 40
 /** Until then, a file that a tab stopped sharing keeps more, up to this size, for programs that read it before. */
 const CLOSED_RECENTLY_MS = 600000
-const MAX_CLOSED_CHARS = 10e6
+const MAX_CLOSED_CHARS = 20e6
+
+/** Texts of a file that no tab shares, the latest last: up to `n_max` until the time `until`. */
+interface Closed {
+    texts: string[]
+    written?: string
+    n_max: number
+    until: number
+}
+
+function trimmed(known: Closed): Closed {
+    const n_max = Date.now() < known.until ? known.n_max : N_CLOSED_TEXTS
+    return {...known, n_max, texts: known.texts.slice(-n_max)}
+}
 const MAX_REFUSED = 3
 const COMPOSITION_POLL_MS = 50
 const GIT_RUNNING = /^Git is running/
@@ -97,7 +110,7 @@ export class Session {
     /** Files or folders being renamed or deleted. */
     private moving = new Set<string>()
     /** Of files not shared by a tab, the latest texts that Obsidian read or wrote, oldest first, and the last it wrote. */
-    private closed = new Map<string, {texts: string[]; written?: string; isRecent?: boolean}>()
+    private closed = new Map<string, Closed>()
     private diskWrites = new Set<Promise<void>>()
     private stopped = false
     /** When connecting last found no usable daemon. */
@@ -279,15 +292,11 @@ export class Session {
     private drop(doc: Doc) {
         this.docs.delete(doc.path)
         // Programs may still go on from these.
-        const older = [...doc.read, ...doc.written, ...doc.recent].map(String)
-        const n_max = Math.max(N_CLOSED_TEXTS, Math.min(older.length, Math.floor(MAX_CLOSED_CHARS / (doc.text.length + 1))))
-        const known = {texts: [...new Set(older)].slice(-n_max), isRecent: true}
+        const texts = [...new Set([...doc.recent, ...doc.written, ...doc.read].map(String))]
+        const n_max = Math.max(N_CLOSED_TEXTS, Math.min(texts.length, Math.floor(MAX_CLOSED_CHARS / (doc.text.length + 1))))
         this.closed.delete(doc.path)
-        this.closed.set(doc.path, known)
-        window.setTimeout(() => {
-            const now = this.closed.get(doc.path)
-            if (now) this.closed.set(doc.path, {...now, texts: now.texts.slice(-N_CLOSED_TEXTS), isRecent: false})
-        }, CLOSED_RECENTLY_MS)
+        this.closed.set(doc.path, {texts: texts.slice(-n_max), n_max, until: Date.now() + CLOSED_RECENTLY_MS})
+        for (const [path, known] of this.closed) this.closed.set(path, trimmed(known))
         for (const view of doc.views) {
             this.byView.delete(view)
             this.host.released(view, doc.path, this.savedText(doc))
@@ -591,7 +600,7 @@ export class Session {
     async writeClosed(path: string, data: string, saver?: Saving): Promise<boolean> {
         const written = toText(data.replace(/\r\n?/g, "\n"))
         const merge = (disk: string) => {
-            const known = this.closed.get(path) ?? {texts: []}
+            const known: Pick<Closed, "texts" | "written"> = this.closed.get(path) ?? {texts: []}
             const current = toText(disk)
             const last = saver ? saver.base : known.written
             const later = saver && !saver.isTab ? [] : known.texts.slice(saver ? known.texts.indexOf(saver.base) + 1 : 0)
@@ -612,10 +621,9 @@ export class Session {
 
     /** Obsidian read or wrote a file that is not shared by a tab. */
     noteClosed(path: string, text: string, isWritten = false) {
-        const known: {texts: string[]; written?: string; isRecent?: boolean} = this.closed.get(path) ?? {texts: []}
+        const known = this.closed.get(path) ?? {texts: [], n_max: N_CLOSED_TEXTS, until: 0}
         this.closed.delete(path)
-        const texts = [...known.texts.filter((t) => t !== text), text]
-        this.closed.set(path, {...known, written: isWritten ? text : known.written, texts: known.isRecent ? texts : texts.slice(-N_CLOSED_TEXTS)})
+        this.closed.set(path, trimmed({...known, written: isWritten ? text : known.written, texts: [...known.texts.filter((t) => t !== text), text]}))
         if (this.closed.size > N_CLOSED) this.closed.delete(this.closed.keys().next().value!)
     }
 

@@ -156,7 +156,7 @@ export function diffTexts(before: Text, after: Text): Change[] {
 }
 
 /**
- * `written` was made from one of `bases` (at least one, the likeliest first), which may be older than `current`. Returns the changes to
+ * `written` was made from one of `bases` (at least one: the likeliest, then others, the latest last), which may be older than `current`. Returns the changes to
  * `current` that `written` makes to the base it is closest to, so newer text stays.
  */
 export function mergeInto(current: Text, bases: Text[], written: Text): ChangeSet {
@@ -164,7 +164,7 @@ export function mergeInto(current: Text, bases: Text[], written: Text): ChangeSe
     const size = (changes: Change[]) => changes.reduce((n, c) => n + 2 * (c.to - c.from) + c.insert.length, 0)
     let [base, own] = [bases[0], diffTexts(bases[0], written)]
     const end = Date.now() + MERGE_MS
-    for (const other of bases.slice(1)) {
+    for (const other of bases.slice(1).reverse()) {
         if (Date.now() > end) break
         // The difference in length alone is that much.
         const longer = written.length - other.length

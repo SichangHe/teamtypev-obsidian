@@ -68,7 +68,7 @@ const rows = Array.from({length: 4000}, (_, i) => `line ${i} ${(i * 7919) % 1000
 const theirs = rows.flatMap((l, i) => (i % 900 === 5 ? [l, `others ${i}`] : [l]))
 const bullets = (ls: string[]) => ls.map((l, i) => (i % 3 ? l : `- ${l}`))
 const start = Date.now()
-const reformatted = merged(theirs.join("\n"), [theirs.join("\n"), ...Array.from({length: 20}, (_, i) => rows.map((l, j) => (j === i ? `${l}q` : l)).join("\n")), rows.join("\n")], bullets(rows).join("\n"))
+const reformatted = merged(theirs.join("\n"), [theirs.join("\n"), ...Array.from({length: 20}, (_, i) => rows.map((l, j) => (j === i ? `${l}q` : l)).join("\n")), rows.join("\n")].map((t, i, all) => (i ? all[all.length - i] : t)), bullets(rows).join("\n"))
 assert.equal(reformatted, bullets(rows).flatMap((l, i) => (i % 900 === 5 ? [l, `others ${i}`] : [l])).join("\n"))
 console.log(`20 bases of ${Math.round(reformatted.length / 1000)} KB: ${Date.now() - start} ms`)
 assert.equal(merged("new text", ["new text", "old"], "new texts"), "new texts")

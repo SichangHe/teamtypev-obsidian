@@ -146,7 +146,7 @@ async function world(name) {
             // Obsidian asks whether to trust a vault that comes with plugins.
             if (w.openFirst) await c.eval(`app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(w.openFirst)})).then(()=>1)`)
             await until("trust dialog", () => c.eval("(()=>{const b=[...document.querySelectorAll('.mod-trust-folder button')].find(b=>b.innerText.startsWith('Trust'));b?.click();return !!b})()"))
-            await until("plugin loaded", () => c.eval("!!app.plugins.plugins.teamtypev"))
+            await until("plugin loaded", () => c.eval("!!app.plugins.plugins.teamtypev?.session"))
             // For the report of a failure.
             await c.eval(`(()=>{const log=window.__log=[];const note=(k,x)=>log.push(k+" "+x+" "+new Error().stack.split("\\n").slice(3,8).map(l=>l.trim()).join(" < "));
                 window.addEventListener("unhandledrejection",(e)=>note("rejected",e.reason?.stack));
@@ -155,8 +155,9 @@ async function world(name) {
                 s.refused.add=function(p){note("refused",p);return add.call(this,p)};
                 s.host.notice=(m)=>{const n=notice(m);note("notice",m+" shown: "+n?.containerEl?.isConnected+", in this window: "+(n?.win===window)+", "+document.visibilityState);return n}})()`)
             await until("dialog closed", () => c.eval("!document.querySelector('.modal-container')"))
-            // No window manager gives the main window the focus back from the dialog.
-            await c.eval("activeWindow=window;activeDocument=document;1")
+            // The dialog has a window of its own on some systems. Nobody gives the main window, the only one used from here on, the focus back;
+            // Obsidian would show its messages and dialogs in the other one.
+            await c.eval("for(const [k,v] of [['activeWindow',window],['activeDocument',document]])Object.defineProperty(window,k,{configurable:true,get:()=>v,set(){}});1")
             // strace escapes UTF-8 as octal.
             const octal = (s) => Array.from(Buffer.from(s), (b) => (b < 128 ? String.fromCharCode(b) : `\\${b.toString(8)}`)).join("")
             const key = async (key, code, modifiers) => {
@@ -171,8 +172,8 @@ async function world(name) {
                 notices: () => c.eval("[...document.querySelectorAll('.notice')].map(n=>n.innerText).join('\\n')"),
                 /** Also those that are gone. */
                 allNotices: () => c.eval("window.__notices.join('\\n')"),
-                /** Opens `file` in the tab in front, or a new one, as a click in the file list does, which also gives the window the focus back from the trust dialog's. */
-                open: (file, where = "false") => c.eval(`window.dispatchEvent(new Event("focus"));app.workspace.getLeaf(${where}).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(file)}), {active:true}).then(()=>1)`),
+                /** Opens `file` in the tab in front, or a new one, as a click in the file list does. */
+                open: (file, where = "false") => c.eval(`app.workspace.getLeaf(${where}).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(file)}), {active:true}).then(()=>1)`),
                 shared: (file) => until(`${who} shares ${file}`, () => o.isShared(file)),
                 isShared: (file) => c.eval(`!!app.plugins.plugins.teamtypev.session.docs.get(app.vault.adapter.getBasePath()+"/"+${JSON.stringify(file)})?.live`),
                 text: () => c.eval("app.workspace.activeEditor.editor.getValue()"),
