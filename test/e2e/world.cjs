@@ -147,6 +147,13 @@ async function world(name) {
             if (w.openFirst) await c.eval(`app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(w.openFirst)})).then(()=>1)`)
             await until("trust dialog", () => c.eval("(()=>{const b=[...document.querySelectorAll('.mod-trust-folder button')].find(b=>b.innerText.startsWith('Trust'));b?.click();return !!b})()"))
             await until("plugin loaded", () => c.eval("!!app.plugins.plugins.teamtypev"))
+            // For the report of a failure.
+            await c.eval(`(()=>{const log=window.__log=[];const note=(k,x)=>log.push(k+" "+x+" "+new Error().stack.split("\\n").slice(3,8).map(l=>l.trim()).join(" < "));
+                window.addEventListener("unhandledrejection",(e)=>note("rejected",e.reason?.stack));
+                window.addEventListener("error",(e)=>note("error",e.message));
+                const s=app.plugins.plugins.teamtypev.session;const {add}=s.refused;const {notice}=s.host;
+                s.refused.add=function(p){note("refused",p);return add.call(this,p)};
+                s.host.notice=(m)=>{const n=notice(m);note("notice",m+" shown: "+n?.containerEl?.isConnected+", in this window: "+(n?.win===window)+", "+document.visibilityState);return n}})()`)
             await until("dialog closed", () => c.eval("!document.querySelector('.modal-container')"))
             // No window manager gives the main window the focus back from the dialog.
             await c.eval("activeWindow=window;activeDocument=document;1")
@@ -191,7 +198,7 @@ async function world(name) {
         async state() {
             for (const f of fs.readdirSync(work).filter((f) => f.startsWith("daemon-"))) console.error(`-- ${f}:\n${fs.readFileSync(path.join(work, f), "utf8").replace(/peer=\S+/g, "peer=…").slice(-2500)}`)
             for (const [who, o] of Object.entries(obsidians)) {
-                const state = `(()=>{const s=app.plugins.plugins.teamtypev?.session;const tabs=[];app.workspace.iterateAllLeaves(l=>{const v=l.view;if(v.editor)tabs.push({file:v.file?.path,shared:s?.pathOf(v.editor.cm),disk:v.lastSavedData,text:v.editor.getValue()})});return JSON.stringify({connected:!!s?.rpc,refused:[...s?.refused??[]],moving:[...s?.moving??[]],queues:[...s?.queues.keys()??[]],tabs,notices:window.__notices},null,1)})()`
+                const state = `(()=>{const s=app.plugins.plugins.teamtypev?.session;const tabs=[];app.workspace.iterateAllLeaves(l=>{const v=l.view;if(v.editor)tabs.push({file:v.file?.path,shared:s?.pathOf(v.editor.cm),disk:v.lastSavedData,text:v.editor.getValue()})});return JSON.stringify({connected:!!s?.rpc,refused:[...s?.refused??[]],moving:[...s?.moving??[]],queues:[...s?.queues.keys()??[]],tabs,notices:window.__notices,log:window.__log},null,1)})()`
                 console.error(`-- ${who}:`, await Promise.race([o.eval(state), sleep(2000)]).catch((e) => e.message))
             }
         },

@@ -2,6 +2,12 @@ name: Test
 on:
   push:
   workflow_dispatch:
+    inputs:
+      os:
+        description: Systems, as JSON
+        default: '["ubuntu-latest", "macos-15-intel", "macos-latest"]'
+      scenarios:
+        description: Scenarios, separated by spaces (all if empty)
 permissions:
   contents: read
 jobs:
@@ -9,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, macos-latest]
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "macos-15-intel", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     env:
@@ -42,4 +48,6 @@ jobs:
           curl -fsSL "$TEAMTYPEV/teamtypev-universal-apple-darwin.tar.gz" | tar -xz
           echo "OBSIDIAN_DIR=$PWD/Obsidian.app" >> "$GITHUB_ENV"
           echo "TEAMTYPEV_BIN=$(find "$PWD" -name teamtypev -type f)" >> "$GITHUB_ENV"
-      - run: E2E_DIR=$RUNNER_TEMP/e npm run e2e
+      - run: E2E_DIR=$RUNNER_TEMP/e npm run e2e -- $SCENARIOS
+        env:
+          SCENARIOS: ${{ inputs.scenarios }}
