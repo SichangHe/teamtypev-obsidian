@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
 //
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: UPL-1.0
 
 // Runs every scenario of `scenarios.cjs`, or those named, in separate processes, `E2E_JOBS` at a time (default: all).
 // Usage: OBSIDIAN_DIR=<extracted Obsidian> TEAMTYPEV_BIN=<teamtypev> npm run e2e [-- NAME...]

@@ -1,69 +1,74 @@
 <!--
 SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
 
-SPDX-License-Identifier: CC-BY-SA-4.0
+SPDX-License-Identifier: UPL-1.0
 -->
 
 # TeamTypeV for Obsidian
 (authored by agents unless marked 🧑)
 
-Edit the same Markdown notes with other people at the same time, in Obsidian's own editor. Works with [TeamTypeV](https://github.com/SichangHe/TeamTypeV) on Mac and Linux.
+Write in the same Obsidian notes as other people, at the same time. You see their text as they type, and their names at their cursors.
 
-## Install
+- Each person keeps their own copy of the folder, as normal Markdown files.
+- Changes go between your computers through [TeamTypeV](https://github.com/SichangHe/TeamTypeV), a program that runs in a terminal beside Obsidian. Others in the folder can use its plugins for Neovim, VS Code or Emacs instead of Obsidian.
+- It works on Mac and Linux, with Obsidian 1.16.2 or later. It is experimental: keep a backup, and read the [known limits](docs/limits.md).
 
-Lines like `this` with commands go into a terminal, on a Mac the app Terminal: paste one line, then press Return.
+## Get started
 
-1. Install `teamtypev`, the build of Dec 24, 2026 or later. This puts it into `~/.local/bin`, or updates it there:
+Everyone installs `teamtypev`, a command to paste into a terminal (on a Mac, the app Terminal). The same command updates it.
 
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/SichangHe/TeamTypeV/main/install.sh | sh -s -- --no-editor
-   ```
+```sh
+curl -fsSL https://raw.githubusercontent.com/SichangHe/TeamTypeV/main/install.sh | sh -s -- --no-editor
+```
 
-2. Choose the folder to share.
-   - To share your notes: your vault's folder.
-   - To join someone: ask them to do step 1 of "Use" first. Then create an empty folder and join (step 2 of "Use"). Then in Obsidian, choose "Open folder as vault" and pick that folder.
-3. Download `teamtypev-obsidian.zip` from the [latest release](https://github.com/SichangHe/teamtypev-obsidian/releases/latest) and unpack it. You get a folder `teamtypev`.
-4. Open the vault's folder, then the folder `.obsidian` in it. It is hidden: on a Mac, press Cmd+Shift+. in Finder to see it. Create a folder `plugins` there if there is none, and move `teamtypev` into it.
-5. In Obsidian, open Settings → Community plugins, turn community plugins on, then turn on TeamTypeV. Restart Obsidian if it is not listed.
+The commands below run in the folder you share. To get there, type `cd` and a space, drag the folder into the terminal, and press Return.
 
-Everyone installs the plugin in their own vault. It is not shared.
+### Share your vault
 
-## Use
+**The other person gets everything in the folder**, attachments included, and what was shared once stays in the shared history. Move private notes out first, and share only with people you trust.
 
-1. **Before you share**, press Cmd+P (Ctrl+P on Linux) and run "TeamTypeV: Keep my settings and deleted notes private". It adds `.obsidian/` and `.trash/` to `.gitignore`. Without it, others receive your settings, your plugins and the notes in Obsidian's trash.
+1. [Add the plugin](#add-the-plugin-to-a-vault) to your vault.
+2. In Obsidian, press Cmd+P (Ctrl+P on Linux) and run "TeamTypeV: Keep my settings and deleted notes private". **Without this, others receive your Obsidian settings, your plugins and the notes in Obsidian's trash.** It adds `.obsidian/` and `.trash/` to the vault's `.gitignore`.
+   - If your vault is a Git repository, also run `git rm -r --cached --ignore-unmatch .obsidian .trash` in it and commit: files that Git tracks are shared even if `.gitignore` lists them. This keeps the files on your disk.
+3. In a terminal in the vault's folder, run `~/.local/bin/teamtypev share`. The first time, it asks whether to share this folder: type `y` and press Return.
+4. Send the code it prints to the other person, and keep the terminal open. A code works for one person, once. The next person needs the new code that appears then.
 
-   **When you join**, ask the other person first whether they have done this, and join only after they have. It then protects your settings too.
-2. In a terminal, type `cd` and a space, drag the vault's folder into the window, and press Return. Then:
-   - to share: `~/.local/bin/teamtypev share`. The first time, it asks whether to share this folder: type `y` and press Return. It prints a code for the other person.
-   - to join: `~/.local/bin/teamtypev join CODE`, with the code you got.
+### Join someone's vault
 
-   Keep the terminal open. To stop, press Ctrl+C in it.
+1. Ask them whether they have done step 2 above, and wait until they have. Otherwise you get their settings, and they get yours.
+2. Create an empty folder. In a terminal in it, run `~/.local/bin/teamtypev join CODE`, with the code they sent. It asks whether to join from this folder: type `y` and press Return.
+3. In Obsidian, choose "Open folder as vault" and pick that folder.
+4. [Add the plugin](#add-the-plugin-to-a-vault) to it.
 
-   To continue another day, type the same `cd` line, then `~/.local/bin/teamtypev share`, or `~/.local/bin/teamtypev join` without a code.
-3. Open notes as usual. Every Markdown note in a tab is shared as you type, with the names of others at their cursors.
+### Every day
 
-The bottom right of the window shows the state:
+Open notes as usual: every Markdown note in a tab is shared as you type. Keep the terminal open, and press Ctrl+C in it to stop.
 
-- `TeamTypeV: connected`: Obsidian is connected to `teamtypev` on your computer. Its terminal says whether others are connected.
-- `TeamTypeV: not running`: Obsidian saves your notes as usual. When `teamtypev` runs again, your changes and those of others are merged.
-- `TeamTypeV: cannot run …` or `needs an update of teamtypev`: the same, but install `teamtypev` again (step 1 of "Install").
-- `TeamTypeV: folder not shared`: nobody has run `teamtypev share` or `teamtypev join` in this folder.
+To continue later, in the same folder as before:
 
-If `teamtypev` is not in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` or `/usr/local/bin`, enter its full path in the plugin's settings.
+- the person who shared runs `~/.local/bin/teamtypev share` and keeps it open
+- the others run `~/.local/bin/teamtypev join`, without a code
 
-## Limits
+## Add the plugin to a vault
 
-- Notes with Windows line endings, attachments and canvases are not edited live. They sync when they are saved. Ignored files do not sync.
-- What you type in a note's card on a canvas is shared live only if the note is also open in a tab, otherwise when Obsidian saves it, 2 seconds later.
-- When another plugin puts back an earlier text of a note after others changed it, their changes stay and the earlier text may not come back. Obsidian's File recovery does bring it back.
-- If someone deletes a note that you have open, TeamTypeV brings it back empty.
-- If `teamtypev` crashes right after you type, that text can appear twice.
-- On a Mac, `teamtypev` of Dec 24, 2026 does not start (`path must be shorter than SUN_LEN`) if the path of the shared folder is longer than about 70 letters, or 23 Chinese characters. Share a folder that is less deep.
-- Needs Obsidian 1.16.2 or later.
+1. Download `teamtypev-obsidian.zip` from the [latest release](https://github.com/SichangHe/teamtypev-obsidian/releases/latest) and unpack it. You get a folder `teamtypev`.
+2. Open the vault's folder, then the hidden folder `.obsidian` in it (to see it, press Cmd+Shift+. in Finder on a Mac, or usually Ctrl+H in the file manager on Linux). Create a folder `plugins` there if there is none, and move `teamtypev` into it.
+3. In Obsidian, open Settings → Community plugins, turn community plugins on, then turn on TeamTypeV. Restart Obsidian if it is not listed.
 
-## Develop
+## If it does not work
 
-- `npm ci`, `npm run build` (writes `main.js`), `npm test` (without Obsidian)
-- `npm run package`: `dist/teamtypev-obsidian.zip` for a release, whose tag is the version in `manifest.json`
-- `npm run e2e` (Linux, Mac): real daemons and real Obsidians, see `test/e2e/run.cjs`
-- how it works: [DESIGN.md](DESIGN.md)
+The bottom right of Obsidian's window shows the state:
+
+| Text | Meaning |
+| --- | --- |
+| `TeamTypeV: connected` | Obsidian is connected to `teamtypev` on your computer. The terminal says whether others are connected. |
+| `TeamTypeV: not running` | Start `teamtypev` as in "Every day". Until then Obsidian saves your notes as usual; afterwards everyone's changes are merged. |
+| `TeamTypeV: cannot run …` or `needs an update of teamtypev` | Obsidian saves your notes as usual, but does not share them live. Install `teamtypev` again. If it is in an unusual place, enter its full path in the plugin's settings. |
+| `TeamTypeV: folder not shared` | Nobody has run `teamtypev share` or `teamtypev join` in this folder. |
+
+## More
+
+- [Known limits](docs/limits.md): what is not shared live, and rare ways text can go wrong
+- [Development](docs/development.md): build, test and release
+- [How it works](docs/design.md): the design, for people who change the code
+- License: [UPL 1.0](LICENSE). Version 0.2.1 and earlier were released under the AGPL 3.0 or later. The release also contains [@codemirror/merge](https://github.com/codemirror/merge) (MIT).

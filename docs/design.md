@@ -1,10 +1,10 @@
 <!--
 SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
 
-SPDX-License-Identifier: CC-BY-SA-4.0
+SPDX-License-Identifier: UPL-1.0
 -->
 
-# Design
+# How it works
 (authored by agents unless marked 🧑)
 
 protocol: TeamTypeV `book/src/editor-plugin-dev-guide.md` and `docs/decisions/daemon-writes.md`

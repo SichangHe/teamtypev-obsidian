@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
 //
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: UPL-1.0
 
 const assert = require("assert/strict")
 const fs = require("fs")
@@ -461,7 +461,7 @@ module.exports = {
             read: async () => setMode((await mode()) === "source" ? "preview" : "source"),
             wait: () => w.sleep(random(2500)),
             async disconnect() {
-                await w.sleep(300) // else an edit that was not answered yet may appear twice, see DESIGN.md
+                await w.sleep(300) // else an edit that was not answered yet may appear twice, see docs/design.md
                 await a.eval("app.plugins.plugins.teamtypev.session.rpc?.proc.kill()&&1")
             },
         }

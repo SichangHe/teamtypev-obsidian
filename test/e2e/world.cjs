@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
 //
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: UPL-1.0
 
 // Two real `teamtypev` daemons, sharer `a` and joiner `b`, and real Obsidians with this plugin on their folders.
 const assert = require("assert/strict")

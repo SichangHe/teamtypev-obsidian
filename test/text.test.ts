@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Steven Hé (Sīchàng) <stevensichanghe@gmail.com>
 //
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: UPL-1.0
 
 import {ChangeSet, Text} from "@codemirror/state"
 import assert from "node:assert/strict"
