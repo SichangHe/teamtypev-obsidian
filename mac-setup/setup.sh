@@ -72,12 +72,12 @@ main() {
   fi
 
   echo "正在准备 TeamTypeV……"
-  fetch https://github.com/SichangHe/TeamTypeV/releases/download/mac-29e3322/teamtypev-universal-apple-darwin-29e3322.tar.gz \
-    0460975c06a4a8775507bbd5eadfcdbea8348be0c0853231b3813ac66badb4e0 "$tmp/teamtypev.tar.gz"
+  fetch https://github.com/SichangHe/TeamTypeV/releases/download/mac-6c30458/teamtypev-universal-apple-darwin-6c30458.tar.gz \
+    43f11d5311338b01397b490af377f90b25f95795b32b69583837998f79cd5826 "$tmp/teamtypev.tar.gz"
   tar -xzf "$tmp/teamtypev.tar.gz" -C "$tmp" teamtypev
   "$tmp/teamtypev" --version || die "TeamTypeV 无法在这台 Mac 上运行，请联系小助手。"
-  fetch https://github.com/SichangHe/teamtypev-obsidian/releases/download/0.2.2/teamtypev-obsidian.zip \
-    f30a04d9b5ae6ef147424fb87e4653b5714be6cb7097a77f5e642981e37af711 "$tmp/plugin.zip"
+  fetch https://github.com/SichangHe/teamtypev-obsidian/releases/download/0.2.3/teamtypev-obsidian.zip \
+    15070c3de381a4db9c22f2cf543fdc9188dc9f43692124d92daa02e98a1cdba2 "$tmp/plugin.zip"
   unzip -q "$tmp/plugin.zip" -d "$tmp/plugin"
 
   if [ -n "$need_obsidian" ]; then
@@ -215,6 +215,8 @@ esac
 echo "这次的文件夹：${dir##*/}。协作时请不要关闭这个窗口。结束时按 Control+C。"
 if [ "$1" = share ]; then
   echo "等出现 teamtypev join 后，把它后面的加入码私发给对方。每个码只能用一次。以前加入过的人不需要新码。"
+else
+  echo "正在连接对方，有时要等一分钟。出现 Could not connect 时请继续等，出现 Connected to peer 就连上了。"
 fi
 if is_private; then
   put_plugin
