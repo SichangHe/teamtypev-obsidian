@@ -597,14 +597,16 @@ module.exports = {
         const kinds = [["daemon", 0], ["daemon", 4000], ["daemon", 10000], ["SIGHUP", 0], ["SIGHUP", 4000], ["SIGHUP", 10000], ["SIGINT", 0], ["SIGINT", 4000], ["SIGINT", 10000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL.split(",").includes(`${how} ${ms}`))
         const [faults, known] = [[], []]
         const totals = {}
-        let n_unanswered = 0
+        let [n_unanswered, n_rounds] = [0, 0]
+        const countUnanswered = () => a.eval(`(d=>(d.unanswered??d.live?.unanswered)?.length??-1)([...${session}.docs.values()][0])`)
         for (const end = Date.now() + Number(process.env.KILL_MS ?? 45000); Date.now() < end;) {
-            const [how, downMs] = kinds[random(kinds.length)]
+            // One kind always leaves edits without an answer, so it comes first.
+            const [how, downMs] = (!n_rounds++ && kinds.find(([how]) => how === "frozen client")) || kinds[random(kinds.length)]
             words = []
             // Not while typing: a slow page would answer late, and the longer typing would slow it more.
             const client = await a.eval(`${session}.rpc.proc.pid`)
             await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;e.focus();const l=${random(3)};e.setCursor(l,e.getLine(l).length)})()`)
-            let typing = true
+            let [typing, unanswered] = [true, undefined]
             const own = (async () => {
                 for (; typing; await w.sleep(random(8))) await a.type(word("甲"))
             })()
@@ -625,10 +627,11 @@ module.exports = {
                 if (how === "frozen client") {
                     signal(client, "SIGSTOP")
                     await w.sleep(random(30))
+                    unanswered = await w.until("an edit without an answer", countUnanswered)
                 }
                 signal(client, "SIGKILL")
             }
-            const unanswered = await a.eval(`(d=>(d.unanswered??d.live?.unanswered)?.length??-1)([...${session}.docs.values()][0])`)
+            unanswered ??= await countUnanswered()
             await w.sleep(300)
             typing = false
             await Promise.all([own, others])
@@ -658,6 +661,6 @@ module.exports = {
         console.log(`note: ${JSON.stringify(totals)}`)
         for (const f of [...faults, ...known]) console.log(`note: ${f}`)
         if (!process.env.KEEP_GOING) assert.deepEqual(faults, [])
-        assert.ok(n_unanswered, "some kills left edits without an answer")
+        if (kinds.some(([how]) => how === "frozen client")) assert.ok(n_unanswered > 0, "some kills left edits without an answer")
     },
 }
