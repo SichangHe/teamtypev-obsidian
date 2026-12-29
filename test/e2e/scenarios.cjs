@@ -553,6 +553,22 @@ module.exports = {
         await w.until("second shown", async () => (await a.text()).includes("乙二；"))
         assert.equal(await a.text(), `甲一；甲二；甲三；${START}乙一；乙二；\n`)
     },
+    /** A daemon that starts just as Obsidian saves writes over that, without what was typed since the last one ended. */
+    async overwritten(w) {
+        const {a, daemons} = await begin(w, {[NOTE]: START})
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        w.stop(daemons.a, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
+        await w.change(NOTE, (t) => `${t}乙一；\n`)
+        // As if the daemon wrote right after Obsidian, before it could see that file.
+        await a.eval(`(()=>{const h=app.plugins.plugins.teamtypev.session.host;const f=h.writeDisk;h.writeDisk=async(p,t)=>{h.writeDisk=f;await f(p,t);await f(p,${JSON.stringify(START)});window.__written=true}})()`)
+        await a.cursorTo(0)
+        await a.type("甲一；")
+        await w.until("saved", () => a.eval("!!window.__written"))
+        daemons.a = w.daemon("a")
+        await w.same("all there once", NOTE, (t) => t === `甲一；${START}乙一；\n`)
+    },
     /** The daemon's last file is only merged after much more was typed. */
     async late(w) {
         const {a, daemons} = await begin(w, {[NOTE]: START})

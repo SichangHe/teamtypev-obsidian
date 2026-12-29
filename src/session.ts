@@ -612,8 +612,14 @@ export class Session {
             if (read) this.mergeDisk(doc, read)
             if (doc.live) return
             const text = doc.text
-            const write = this.host.writeDisk(doc.path, text.toString()).then(() => {
-                doc.base = doc.disk = text
+            const write = this.host.writeDisk(doc.path, text.toString()).then(async () => {
+                // A daemon that started meanwhile may have written over it, not knowing our text: then `base` must not have that.
+                const now = (await this.readText(doc.path)) ?? text
+                if (!now.eq(text)) {
+                    doc.diskBases = [...(doc.diskBases ?? this.maybeOnDisk(doc)), text]
+                    this.mergeDisk(doc, now)
+                }
+                doc.base = doc.disk = now
                 doc.unanswered = []
                 doc.baseBeforeDisk = doc.diskBases = null
             })
