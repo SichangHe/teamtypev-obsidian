@@ -76,8 +76,8 @@ main() {
     524220fa14fff9aa762e03360f16489d49600c343795e16495d858ae30fa80b7 "$tmp/teamtypev.tar.gz"
   tar -xzf "$tmp/teamtypev.tar.gz" -C "$tmp" teamtypev
   "$tmp/teamtypev" --version || die "TeamTypeV 无法在这台 Mac 上运行，请联系小助手。"
-  fetch https://github.com/SichangHe/teamtypev-obsidian/releases/download/0.2.1/teamtypev-obsidian.zip \
-    3f46cfbde432c8c069109a243eab6922b8f9293e9ebe2d09e959fd5c531a7d83 "$tmp/plugin.zip"
+  fetch https://github.com/SichangHe/teamtypev-obsidian/releases/download/0.2.2/teamtypev-obsidian.zip \
+    f30a04d9b5ae6ef147424fb87e4653b5714be6cb7097a77f5e642981e37af711 "$tmp/plugin.zip"
   unzip -q "$tmp/plugin.zip" -d "$tmp/plugin"
 
   if [ -n "$need_obsidian" ]; then
