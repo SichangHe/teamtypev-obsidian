@@ -142,7 +142,10 @@ async function world(name) {
             await c.send("Emulation.setFocusEmulationEnabled", {enabled: true})
             // A message may be gone before a slow computer looks for it. Obsidian may load its page twice.
             const logNotices = "(()=>{if(window.__notices)return;window.__notices=[];new MutationObserver(()=>{for(const n of document.querySelectorAll('.notice'))if(!window.__notices.includes(n.innerText))window.__notices.push(n.innerText)}).observe(document,{childList:true,subtree:true})})()"
-            await until("obsidian ready", () => c.eval(`${logNotices};!!app.plugins && !!app.workspace.layoutReady`))
+            // The first start on a slow Intel Mac can take over 20 s; the plugin does not run yet.
+            const start = Date.now()
+            await until("obsidian ready", () => c.eval(`${logNotices};!!app.plugins && !!app.workspace.layoutReady`), 90000)
+            console.log(`note: Obsidian ready after ${Math.round((Date.now() - start) / 1000)} s`)
             // Obsidian asks whether to trust a vault that comes with plugins.
             if (w.openFirst) await c.eval(`app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(w.openFirst)})).then(()=>1)`)
             await until("trust dialog", () => c.eval("(()=>{const b=[...document.querySelectorAll('.mod-trust-folder button')].find(b=>b.innerText.startsWith('Trust'));b?.click();return !!b})()"))

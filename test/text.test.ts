@@ -103,6 +103,15 @@ for (const [name, old, way] of ways) {
     const theirs = current.toString().split("\n").slice(OTHERS_LINE, current.lines - old.length + OTHERS_LINE + 1).join("\n")
     assert.equal(result.slice(before.length, -after.length).replace("- ", ""), theirs, name)
 }
+// A program changes every line and adds one, while others add a line elsewhere: then theirs and the program's text have as many lines.
+for (const at of [0, 200, 351, 699]) {
+    const base = rows.slice(0, 700)
+    const theirs = [...base.slice(0, 350), "- OTHERS", ...base.slice(350)]
+    const written = [...base.slice(0, at).map(bulletAll), "end", ...base.slice(at).map(bulletAll)]
+    const lines = merged(theirs.join("\n"), [theirs.join("\n"), base.join("\n")], written.join("\n")).split("\n")
+    assert.deepEqual(lines.filter((l) => l !== "- OTHERS"), written)
+    assert.equal(lines.filter((l) => l === "- OTHERS").length, 1)
+}
 // A line that both have once, here the blank one, may have moved.
 const tasks = "Heading\n\ntask number 0 to be done\ntask number 1 to be done\ntask number 2 to be done"
 const tasksOfOthers = tasks.replace("number 1 ", "number 1 OTHERS ")

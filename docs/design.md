@@ -22,7 +22,7 @@ shared text (`src/session.ts`, `src/text.ts`)
 - `Doc.base`: the last text the daemon surely had
   - (re)opening sends `base` as the content, then the difference to the editor's text as edits, so the daemon merges both sides
   - sending the disk's text as content instead would delete what others typed meanwhile
-  - gap: an edit that the daemon applied but did not answer before its connection ended is inserted twice
+  - gap: an edit that the daemon applied but did not answer before its connection ended is inserted twice, e.g. when closing its window ends the daemon (SIGHUP); on Control+C (SIGINT) it answers first
 - a tab gets a new CodeMirror state for each file; `ViewPlugin.destroy` ends sharing at that moment, before an edit of the old file can reach the new one
 
 tabs (`src/main.ts`)
@@ -39,7 +39,7 @@ Obsidian's file operations (`src/adapter.ts`)
   - other texts come from programs and may be made from an older text: what they change against the closest recent text is applied to the current one (`mergeInto`)
   - so a program that saves an old text unchanged does not take back what others typed since; File recovery does mean to, and is told apart by its `forceAdd` right after the write (`hookAdapter`)
   - rare flaw: two quick writes of a program with a tiny edit of someone else between them can repeat that edit; the closest text is a guess
-  - the search for the closest text has no time limit, or a slow computer would take a wrong one and undo others' changes; quick estimates come first, full comparisons only where needed
+  - the search for the closest text has no time limit, or a slow computer would take a wrong one and undo others' changes; quick estimates come first, full comparisons only where needed, and no more after 1,000,000 differing characters
   - Obsidian does not react during the search: see [limits.md](limits.md)
 - cards: notes shown on a canvas or embedded in another note (`hookCards`)
   - Obsidian tells tabs and cards of the same file each other's text as a whole (`quick-preview`), so the last one wins and drops what the other just typed
