@@ -429,9 +429,8 @@ module.exports = {
         const setMode = (m) => a.eval(`(()=>{const l=app.workspace.activeLeaf;const s=l.getViewState();s.state.mode='${m}';return l.setViewState(s).then(()=>1)})()`)
         const actions = {
             async type() {
-                if ((await mode()) !== "source") return
-                const file = await active()
-                await a.eval(`(()=>{const e=app.workspace.activeLeaf.view.editor;e.focus();const l=${random(1000)}%e.lineCount();e.setCursor(l,e.getLine(l).length)})()`)
+                const file = await a.eval(`(()=>{const v=app.workspace.activeLeaf.view;if(v.getMode?.()!=="source")return null;const e=v.editor;e.focus();const l=${random(1000)}%e.lineCount();e.setCursor(l,e.getLine(l).length);return v.file.path})()`)
+                if (!file) return
                 for (let i = 0; i <= random(4); i++) await a.type(token(file, "甲"))
             },
             async other() {
@@ -451,10 +450,13 @@ module.exports = {
             async card() {
                 const i = random(2)
                 const card = `${nodes}[${i}].child?.editMode?.editor`
-                // Until a card has loaded its note, typing in it would replace the note.
-                if (await a.eval(`${nodes}[${i}].child?.lastSavedData==null`)) return
-                if (!(await a.eval(`!!${card}`))) return a.eval(`${nodes}[${i}].startEditing()&&1`).then(() => w.sleep(200)) // it takes the focus late
-                await a.eval(`(()=>{const e=${card};const l=${random(1000)}%e.lineCount();e.replaceRange(${JSON.stringify(token(files[i], "卡"))},{line:l,ch:e.getLine(l).length})})()`)
+                const text = `卡${n}；`
+                // One step, as a card can stop being edited at any moment. Until it has loaded its note, typing in it would replace the note.
+                const done = await a.eval(`(()=>{const c=${nodes}[${i}];if(c.child?.lastSavedData==null)return "loading";const e=${card};if(!e){c.startEditing();return "started"}
+                    const l=${random(1000)}%e.lineCount();e.replaceRange(${JSON.stringify(text)},{line:l,ch:e.getLine(l).length});return "typed"})()`)
+                if (done === "typed") token(files[i], "卡")
+                // Obsidian moves the focus to the card later, also away from a tab that is typed in by then; not if another tab hides it.
+                if (done === "started") await w.until("focus in the card", () => a.eval(`!${nodes}[${i}].nodeEl.checkVisibility()||!!${card}?.hasFocus()`))
             },
             open: () => a.open(files[random(2)], ["false", "false", "'tab'", "'split'"][random(4)]),
             close: () => a.eval("(()=>{const l=app.workspace.getLeavesOfType('markdown');if(l.length>1&&l.includes(app.workspace.activeLeaf))app.workspace.activeLeaf.detach()})()"),
