@@ -56,19 +56,15 @@ main() {
   trap 'cleanup $?' EXIT
   trap 'exit 1' INT TERM HUP
 
-  app=
-  version=
-  for dir in /Applications "$HOME/Applications"; do
-    [ -d "$dir/Obsidian.app" ] || continue
-    this=$(obsidian_version "$dir/Obsidian.app")
-    if [ -z "$app" ] || at_least "$version" "$this"; then
-      app="$dir/Obsidian.app"
-      version=$this
-    fi
-  done
-  if [ -n "$app" ]; then
+  # The launcher opens the user's own Obsidian if there is one, otherwise the one for all users.
+  own="$HOME/Applications/Obsidian.app"
+  need_obsidian=
+  if [ -e "$own" ]; then
+    version=$(obsidian_version "$own")
     at_least "$obsidian_min" "$version" ||
-      die "你的 Obsidian 是 ${version:-未知} 版，协作需要 $obsidian_min 或更新的版本。请打开 Obsidian，按 ⌘ 和逗号，在“常规”里点“检查更新”，按提示重新启动，再运行一次安装命令。如果版本没变，请在“访达”里按 ⇧⌘G，输入 ${app%/*}，按回车，把里面的 Obsidian 移到废纸篓（笔记会保留），再运行一次。"
+      die "你的 Obsidian 是 ${version:-未知} 版，协作需要 $obsidian_min 或更新的版本。请在“访达”里按 ⇧⌘G，输入 ~/Applications，按回车，把里面的 Obsidian 移到废纸篓（笔记会保留），再运行一次安装命令。"
+  elif [ ! -d /Applications/Obsidian.app ] || ! at_least "$obsidian_min" "$(obsidian_version /Applications/Obsidian.app)"; then
+    need_obsidian=1
   fi
 
   echo "正在准备 TeamTypeV……"
@@ -80,15 +76,15 @@ main() {
     3f46cfbde432c8c069109a243eab6922b8f9293e9ebe2d09e959fd5c531a7d83 "$tmp/plugin.zip"
   unzip -q "$tmp/plugin.zip" -d "$tmp/plugin"
 
-  if [ -z "$app" ]; then
+  if [ -n "$need_obsidian" ]; then
     echo "正在下载 Obsidian，请稍候……"
     fetch https://github.com/obsidianmd/obsidian-releases/releases/download/v1.16.2/Obsidian-1.16.2.dmg \
       fbe15c03e21526a54c8a770de4abbb3fa8b9771bdb8db5a6084c6b0ec50ec81c "$tmp/Obsidian.dmg"
     mkdir "$tmp/mount"
     hdiutil attach "$tmp/Obsidian.dmg" -nobrowse -readonly -quiet -mountpoint "$tmp/mount" || die "无法打开 Obsidian 安装包。"
     ditto "$tmp/mount/Obsidian.app" "$tmp/Obsidian.app"
-    mkdir -p "$HOME/Applications"
-    mv "$tmp/Obsidian.app" "$HOME/Applications/"
+    mkdir -p "${own%/*}"
+    mv "$tmp/Obsidian.app" "$own"
   fi
 
   mkdir -p "$bin" "${plugin%/*}" "$HOME/Desktop"
@@ -106,7 +102,7 @@ write_launcher() {
   echo '#!/bin/sh'
   echo "$launcher_mark"
   cat <<'LAUNCH'
-# Shares or joins a folder in ~/协作文件夹 and puts the Obsidian plugin into it.
+# Shares or joins a folder in ~/协作文件夹, puts the Obsidian plugin into it and opens Obsidian.
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
@@ -127,6 +123,19 @@ is_private() {
   [ -f .gitignore ] && tr -d '\r' <.gitignore | grep -qxE '/?\.obsidian/?' && tr -d '\r' <.gitignore | grep -qxE '/?\.trash/?'
 }
 
+# In Chinese, unless another language was chosen in Obsidian. If it is open already, it comes to the front.
+open_obsidian() {
+  set -- -AppleLanguages '(zh-Hans)'
+  app="$HOME/Applications/Obsidian.app"
+  if [ ! -d "$app" ]; then
+    app=/Applications/Obsidian.app
+  elif [ -d /Applications/Obsidian.app ]; then
+    # That one, often older, keeps its own settings and list of folders, and can be open as well.
+    set -- "$@" "--user-data-dir=$HOME/Library/Application Support/TeamTypeV/obsidian"
+  fi
+  open -n -a "$app" --args "$@" || echo "无法打开 Obsidian，请联系小助手。"
+}
+
 put_plugin() {
   dest=.obsidian/plugins/teamtypev
   mkdir -p "$dest"
@@ -136,6 +145,7 @@ put_plugin() {
   echo
   echo "协作文件夹准备好了。现在可以在 Obsidian 中打开：${dir##*/}"
   echo
+  open_obsidian
 }
 
 mkdir -p "$base"
