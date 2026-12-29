@@ -64,6 +64,9 @@ without a daemon
   - first `onDisk` tries to connect: if only the connection ended, the daemon goes on writing the file, and merging that by comparing characters mixed up words of both people
   - a daemon that ends can write twice, the second time with one more word of ours: `Doc.diskBases` are the texts it may have had, with what the first write brought; compared with the first write alone, that word looked new and was inserted again
     - noted as the connection ends: `recent` keeps 200 texts, so after much typing without a connection the right one was gone, and the words that the closest one left had more than the disk were deleted
+  - a daemon can start just as Obsidian saves (`save`), and nothing locks the file
+    - it may write over Obsidian's text without having seen it: so read the file back, and `base` is what is there
+    - Obsidian may write over others' text that the daemon just wrote, which then counts as deleted: so read until the file brings nothing new, and do no slow work between that and writing; a gap of some ms stays
   - `Doc.disk` is only a text that the editor had too: the daemon may write others' text before it sends it, and if it dies in between, counting that as seen would delete it at the next save
 - if a daemon is there but does not answer for 15 s, the save fails; Obsidian says so and keeps the text in its File recovery
 
