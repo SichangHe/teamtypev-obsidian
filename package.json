@@ -1,6 +1,6 @@
 {
     "name": "teamtypev-obsidian",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "private": true,
     "description": "Real-time collaborative editing of shared Markdown files in Obsidian, via TeamTypeV.",
     "license": "UPL-1.0",

@@ -24,7 +24,8 @@ text can go wrong
 - someone deletes a note that you have open: it comes back empty
 - `teamtypev` is killed or the computer crashes while you type: the last text you typed can appear twice
   - also if only the connection to it breaks, with a `teamtypev` older than Dec 29, 2026, which does not number edits
-  - not if you stop it with Control+C or close its window: 0 of 529 times on Linux, with both people typing very fast
+  - not if you stop it with Control+C or close its window: 0 of 630 times on Linux, with both people typing very fast
+  - if it is killed, a word of others that had just arrived can be lost: once in 206 times
 - `teamtypev` ends while you and others type at the same place of a note: a few characters can be lost, doubled or mixed up
   - the plugin must guess from the file which of your last words `teamtypev` had; it is right if others' words differ from yours
 - another plugin changes every line of a note while others type in it: what they typed at that moment can be lost or moved

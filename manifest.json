@@ -1,7 +1,7 @@
 {
     "id": "teamtypev",
     "name": "TeamTypeV",
-    "version": "0.2.2",
+    "version": "0.2.3",
     "minAppVersion": "1.16.2",
     "description": "Real-time collaborative editing of shared Markdown files, via TeamTypeV.",
     "author": "TeamTypeV",
