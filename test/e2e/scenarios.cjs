@@ -489,4 +489,112 @@ module.exports = {
             throw new Error(`SEED=${seed}: ${e.message}\n${log.slice(-400).join(", ")}`)
         }
     },
+    /** The tab is closed while the plugin still waits to hear which edits the daemon has. */
+    async closing(w) {
+        const {a} = await begin(w, {[NOTE]: START})
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        await a.cursorTo(0)
+        await a.type("开始")
+        await w.same("typed", NOTE, (t) => t === `开始${START}`)
+        const session = "app.plugins.plugins.teamtypev.session"
+        const pid = await a.eval(`(()=>{const {rpc}=${session};const R=Object.getPrototypeOf(rpc);const {request}=R;
+            R.request=function(m,p){return m==="applied"?new Promise((r)=>setTimeout(r,2000)).then(()=>request.call(this,m,p)):request.call(this,m,p)};return rpc.proc.pid})()`)
+        process.kill(pid, "SIGSTOP")
+        await a.type("未答")
+        await w.sleep(200)
+        process.kill(pid, "SIGKILL")
+        await a.type("断线")
+        await w.until("asks, if the daemon can tell", () => a.eval(`!!${session}.rpc&&${session}.rpc.proc.pid!==${pid}`))
+        await a.eval("app.workspace.activeLeaf.detach()")
+        const text = `开始未答断线${START}`
+        await w.same("everything typed", NOTE, (t) => t === text)
+        await w.sleep(2500)
+        assert.equal(w.read("b", NOTE), text)
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        assert.equal(await a.text(), text)
+    },
+    /**
+     * Kills teamtypev or its client again and again for 45 s while both type; no word may be lost.
+     * None may be there twice either, unless the daemon died or cannot tell which edits it has: see docs/design.md.
+     * Half of the clients are frozen first, so that the daemon applies edits whose answers do not arrive.
+     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000`, picks one way: what is killed, and for how many ms it stays down.
+     */
+    async kill(w) {
+        const random = (n) => Math.floor(Math.random() * n)
+        const {a, daemons} = await begin(w, {[NOTE]: "头\n中\n尾\n"})
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        const session = "app.plugins.plugins.teamtypev.session"
+        const signal = (pid, name) => process.kill(pid, name)
+        let words = []
+        let n = 0
+        const word = (who) => {
+            words.push(`${who}${n++}；`)
+            return words.at(-1)
+        }
+        const kinds = [["daemon", 0], ["daemon", 4000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL === `${how} ${ms}`)
+        const [faults, known] = [[], []]
+        const totals = {}
+        let n_unanswered = 0
+        for (const end = Date.now() + 45000; Date.now() < end;) {
+            const [how, downMs] = kinds[random(kinds.length)]
+            words = []
+            await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;e.focus();const l=${random(3)};e.setCursor(l,e.getLine(l).length)})()`)
+            let typing = true
+            const own = (async () => {
+                for (; typing; await w.sleep(random(8))) await a.type(word("甲"))
+            })()
+            const others = (async () => {
+                for (; typing; await w.sleep(random(60))) {
+                    const line = random(3)
+                    await w.change(NOTE, (t) => t.split("\n").map((x, i) => (i === line ? x + word("乙") : x)).join("\n"))
+                }
+            })()
+            await w.sleep(300 + random(700))
+            const client = await a.eval(`${session}.rpc.proc.pid`)
+            if (how === "daemon") {
+                daemons.a.kill("SIGKILL")
+                await w.sleep(downMs)
+                daemons.a = w.daemon("a")
+            } else {
+                if (how === "frozen client") {
+                    signal(client, "SIGSTOP")
+                    await w.sleep(random(30))
+                }
+                signal(client, "SIGKILL")
+            }
+            const unanswered = await a.eval(`(d=>(d.unanswered??d.live?.unanswered)?.length??-1)([...${session}.docs.values()][0])`)
+            await w.sleep(300)
+            typing = false
+            await Promise.all([own, others])
+            await w.until("connected anew", () => a.eval(`!!${session}.rpc&&${session}.rpc.proc.pid!==${client}&&!${session}.rpc.pending.size`), 60000)
+            // Equal and at rest: a lost word never comes, so do not wait for all.
+            let last
+            const text = await w.until("both sides equal", async () => {
+                const now = await a.text()
+                const rests = now === last && now === w.read("a", NOTE) && now === w.read("b", NOTE)
+                last = now
+                await w.sleep(700)
+                return rests && [now]
+            }, 60000).then(([t]) => t)
+            const [lost, twice] = [words.filter((x) => count(text, x) === 0), words.filter((x) => count(text, x) > 1)]
+            const kind = `${how}${downMs ? ", down 4 s" : ""}`
+            const total = (totals[kind] ??= {kills: 0, twice: 0, lost: 0})
+            total.kills++
+            total.twice += twice.length > 0
+            total.lost += lost.length > 0
+            const mayRepeat = how === "daemon" || !(await a.eval(`!!${session}.rpc?.namesEdits`))
+            n_unanswered += Math.max(0, unanswered)
+            if (lost.length || twice.length) (lost.length || !mayRepeat ? faults : known).push(`${kind}: lost ${lost}, twice ${twice}, of ${words.length}; unanswered ${unanswered}${lost.length ? `, in ${JSON.stringify(text)}` : ""}`)
+            // Short texts again, or each round would be slower than the last.
+            await a.eval("app.workspace.activeEditor.editor.setValue('头\\n中\\n尾\\n')")
+            await w.same("emptied", NOTE, (t) => t === "头\n中\n尾\n")
+        }
+        console.log(`note: ${JSON.stringify(totals)}`)
+        for (const f of [...faults, ...known]) console.log(`note: ${f}`)
+        if (!process.env.KEEP_GOING) assert.deepEqual(faults, [])
+        assert.ok(n_unanswered, "some kills left edits without an answer")
+    },
 }

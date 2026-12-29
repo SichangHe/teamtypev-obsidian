@@ -21,8 +21,8 @@ interface Live {
     sent: number
     /** Edits received: the protocol's daemon revision. */
     received: number
-    /** The text right after each sent edit that is not answered yet. */
-    unanswered: {n: number; text: Text}[]
+    /** Names this `open`: the daemon knows an edit by it and the edit's number. */
+    session: string
     /** Remote edits held back while an input method composes. */
     held: {revision: number; delta: Delta[]}[]
 }
@@ -36,8 +36,12 @@ interface Doc {
     text: Text
     /** The last text the daemon surely had. Reopening from it merges what both sides did since. */
     base: Text
-    /** The file as last seen on disk. The daemon may have written later texts since. */
+    /** The latest text on disk that the editor had too. The daemon may have written later texts since. */
     disk: Text
+    /** Edits sent in the latest `open` and not answered, each with the text right after it. The daemon may have them, also after the connection ended. */
+    unanswered: {session: string; n: number; text: Text}[]
+    /** `base` before changes from the disk came into it, which `unanswered` do not have. */
+    baseBeforeDisk: Text | null
     /** Latest texts: what Obsidian writes was made from one of them. */
     recent: Text[]
     /** How many of the last `recent` came after the last remote edit. */
@@ -47,6 +51,8 @@ interface Doc {
     /** Latest texts that programs or Obsidian read. A program may write long after, when `recent` has only later ones. */
     read: Text[]
     live: Live | null
+    /** Until the daemon told which of `unanswered` it has; `live` is null meanwhile. */
+    opening: Promise<void> | null
     /** Edits refused in a row. */
     n_refused: number
 }
@@ -134,6 +140,11 @@ export class Session {
         rpc?.close()
     }
 
+    /** Whether there was no usable daemon a moment ago. */
+    private isDown() {
+        return Date.now() - this.noDaemonAt < RETRY_MS
+    }
+
     /** Null once connected. */
     private connect(): Promise<Lost | null> {
         if (this.rpc) return Promise.resolve(null)
@@ -148,7 +159,7 @@ export class Session {
         }
         const rpc: Rpc = new Rpc(this.host.command(), directory, (method, params) => this.onNotification(rpc, method, params), () => this.onLost(rpc))
         try {
-            await rpc.request("daemonWriter", {})
+            rpc.namesEdits = (await rpc.request("daemonWriter", {namedEdits: true}))?.namedEdits === 1
         } catch (e) {
             rpc.close()
             // A `teamtypev` that is too old refuses, or just ends.
@@ -166,7 +177,7 @@ export class Session {
         this.rpc = rpc
         this.refused.clear()
         this.host.status("connected")
-        for (const doc of this.docs.values()) this.start(doc, rpc)
+        for (const doc of this.docs.values()) void this.start(doc, rpc)
         this.host.syncTabs()
         return null
     }
@@ -232,7 +243,7 @@ export class Session {
         const [saved, older] = [toText(disk), (this.closed.get(path)?.texts ?? []).map(toText)]
         // Another tab may have brought the editor text that it saved since this one read the file.
         const text = mergeInto(saved, [toText(onDisk), ...older], view.state.doc).apply(saved)
-        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, recent: [text], n_own: 1, written: older, read: [], live: null, n_refused: 0}
+        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, recent: [text], n_own: 1, written: older, read: [], unanswered: [], baseBeforeDisk: null, live: null, opening: null, n_refused: 0}
         this.docs.set(path, fresh)
         this.byView.set(view, fresh)
         this.showText(fresh)
@@ -240,24 +251,42 @@ export class Session {
     }
 
     /**
-     * The file of a shared `path` changed on disk. A daemon sends the changes, but without a
-     * connection they come from here: those of other programs, and of a daemon that still runs.
+     * The file of a shared `path` changed on disk. A daemon sends the changes, so look for one first: when
+     * only the connection ended, it goes on writing the file, and merging that by comparing texts can mix up words.
      */
     async onDisk(path: string) {
-        if (!existsSync(path)) return
-        const read = toText((await this.host.readDisk(path)).replace(/\r\n?/g, "\n"))
+        let read = await this.readText(path)
         const doc = this.docs.get(path)
-        if (!doc) return
-        if (!doc.live) {
-            // The daemon may have written what it had already sent.
-            const later = doc.recent.slice(doc.recent.findIndex((t) => t.eq(doc.disk)) + 1)
-            const bases = [doc.disk, ...later]
-            doc.base = mergeInto(doc.base, bases, read).apply(doc.base)
-            const changes = mergeInto(doc.text, bases, read)
-            if (!changes.empty) {
-                this.setText(doc, changes.apply(doc.text), "remote")
-                this.showText(doc, changes)
-            }
+        // The connection may have ended during the read.
+        for (let attempt = 0; attempt < 2 && doc && !doc.live && !this.isDown() && this.docs.get(path) === doc; attempt++) {
+            const lost = await this.connect()
+            if (!lost) await doc.opening
+            read = await this.readText(path)
+            if (lost) break
+        }
+        if (doc && read && this.docs.get(path) === doc) this.mergeDisk(doc, read)
+    }
+
+    private async readText(path: string): Promise<Text | null> {
+        return existsSync(path) ? toText((await this.host.readDisk(path)).replace(/\r\n?/g, "\n")) : null
+    }
+
+    /** Without a connection, the changes of other programs come from the disk. */
+    private mergeDisk(doc: Doc, read: Text) {
+        if (doc.live) {
+            // Others' text that the daemon wrote but has not sent yet would be lost if the daemon died now and this counted as seen.
+            if (isIn(doc.recent, read)) doc.disk = read
+            return
+        }
+        // The daemon may have written what it had already sent.
+        const later = doc.recent.slice(doc.recent.findIndex((t) => t.eq(doc.disk)) + 1)
+        const bases = [doc.disk, ...later]
+        doc.baseBeforeDisk ??= doc.base
+        doc.base = mergeInto(doc.base, bases, read).apply(doc.base)
+        const changes = mergeInto(doc.text, bases, read)
+        if (!changes.empty) {
+            this.setText(doc, changes.apply(doc.text), "remote")
+            this.showText(doc, changes)
         }
         doc.disk = read
     }
@@ -280,7 +309,13 @@ export class Session {
         this.byView.delete(view)
         doc.views.delete(view)
         this.host.released(view, doc.path, this.savedText(doc))
-        if (!doc.views.size) this.drop(doc)
+        if (doc.views.size) return
+        if (!doc.opening) return this.drop(doc)
+        // The daemon does not have what was typed since the connection ended, and nobody else would send it.
+        void this.save(doc).then(
+            () => !doc.views.size && this.docs.get(doc.path) === doc && this.drop(doc),
+            (e) => this.host.notice(`TeamTypeV has not saved ${doc.path} yet: ${e.message}. It goes on trying while Obsidian runs.`),
+        )
     }
 
     /** What the daemon has or, over the same connection, gets before anything sent later. */
@@ -307,11 +342,39 @@ export class Session {
         if (rpc) void this.enqueue(doc.path, () => rpc.request("close", {uri: doc.uri}).catch(() => {}))
     }
 
-    /** Opens the file from `doc.base`, then sends what the editor has beyond it. The daemon merges and answers with the rest. */
+    /** Opens the file, after finding out which unanswered edits the daemon has: sent again, those would be there twice. */
     private async start(doc: Doc, rpc: Rpc) {
-        const live: Live = {rpc, sent: 0, received: 0, unanswered: [], held: []}
+        doc.live = null
+        if (rpc.namesEdits && doc.unanswered.length) {
+            doc.opening = this.settleUnanswered(doc, rpc).finally(() => (doc.opening = null))
+            await doc.opening
+            if (this.rpc !== rpc || this.docs.get(doc.path) !== doc) return
+        }
+        await this.open(doc, rpc)
+    }
+
+    /**
+     * Makes `base` the text after the last edit that the daemon has. It takes no more edits of that session from an older connection.
+     * A daemon that does not know the session, as it started anew, answers null: `base` stays, and edits may be there twice.
+     */
+    private async settleUnanswered(doc: Doc, rpc: Rpc) {
+        try {
+            const {n} = await rpc.request("applied", {uri: doc.uri, session: doc.unanswered[0].session})
+            const text = doc.unanswered.find((edit) => edit.n === n)?.text
+            if (text) doc.base = mergeInto(text, [doc.baseBeforeDisk ?? doc.base], doc.base).apply(text)
+            doc.unanswered = []
+        } catch {
+            // The connection ended, so the next one asks again; or it was refused, and a text twice is better than none.
+        }
+    }
+
+    /** Opens the file from `doc.base`, then sends what the editor has beyond it. The daemon merges and answers with the rest. */
+    private async open(doc: Doc, rpc: Rpc) {
+        const live: Live = {rpc, session: crypto.randomUUID(), sent: 0, received: 0, held: []}
         doc.live = live
-        const opened = rpc.request("open", {uri: doc.uri, content: wellFormed(doc.base.toString()), daemonWrites: true})
+        doc.unanswered = []
+        doc.baseBeforeDisk = null
+        const opened = rpc.request("open", {uri: doc.uri, content: wellFormed(doc.base.toString()), daemonWrites: true, ...(rpc.namesEdits && {session: live.session})})
         this.sendChanges(doc, doc.base, diffTexts(doc.base, doc.text))
         try {
             await opened
@@ -388,8 +451,9 @@ export class Session {
         if (!live) return
         for (const {delta, after} of toEdits(before, changes)) {
             const n = ++live.sent
-            live.unanswered.push({n, text: after})
-            live.rpc.request("edit", {uri: doc.uri, revision: live.received, delta: [delta]}).then(
+            const {session} = live
+            doc.unanswered.push({session, n, text: after})
+            live.rpc.request("edit", {uri: doc.uri, revision: live.received, delta: [delta], ...(live.rpc.namesEdits && {session, n})}).then(
                 () => this.onAnswered(doc, live, n),
                 (e) => this.onEditFailed(doc, live, e),
             )
@@ -400,7 +464,7 @@ export class Session {
         if (doc.live !== live) return
         doc.n_refused = 0
         // Answers come in order; those before a remote edit are settled already.
-        if (live.unanswered[0]?.n === n) doc.base = live.unanswered.shift()!.text
+        if (doc.unanswered[0]?.n === n) doc.base = doc.unanswered.shift()!.text
     }
 
     /** After a refused edit the daemon has forgotten the file for this editor: open it again. */
@@ -449,7 +513,7 @@ export class Session {
         live.received += 1
         // The daemon had handled every sent edit when it made this one.
         doc.base = doc.text
-        live.unanswered = []
+        doc.unanswered = []
         this.showText(doc, changes)
     }
 
@@ -505,8 +569,12 @@ export class Session {
 
     /** As if typed: `onUpdate` sends it. */
     private edit(doc: Doc, changes: ChangeSet) {
+        if (changes.empty) return
         const [view] = doc.views
-        if (!changes.empty) view.dispatch({changes})
+        if (view) return view.dispatch({changes})
+        const before = doc.text
+        this.setText(doc, changes.apply(before), "own")
+        this.sendChanges(doc, before, transactionChanges(before, changes, doc.text))
     }
 
     /** The daemon writes the file. Only without a usable one does Obsidian: it takes what is on the disk. */
@@ -514,7 +582,9 @@ export class Session {
         for (let attempt = 0; attempt < 2; attempt++) {
             const lost = await this.connect()
             if (!lost) {
-                if (!doc.live) return
+                await doc.opening
+                if (this.docs.get(doc.path) !== doc) return
+                if (!doc.live) continue
                 try {
                     return await doc.live.rpc.request("save", {uri: doc.uri})
                 } catch (e) {
@@ -523,10 +593,15 @@ export class Session {
                 }
             }
             if (lost.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
-            await this.onDisk(doc.path)
+            const read = await this.readText(doc.path)
+            if (read) this.mergeDisk(doc, read)
             if (doc.live) return
             const text = doc.text
-            const write = this.host.writeDisk(doc.path, text.toString()).then(() => void (doc.base = doc.disk = text))
+            const write = this.host.writeDisk(doc.path, text.toString()).then(() => {
+                doc.base = doc.disk = text
+                doc.unanswered = []
+                doc.baseBeforeDisk = null
+            })
             this.diskWrites.add(write)
             return await write.finally(() => this.diskWrites.delete(write))
         }
@@ -555,8 +630,7 @@ export class Session {
     private async changeUnshared(path: string, change: (disk: string) => string): Promise<string | null> {
         if (!existsSync(path)) return null
         // A daemon that still runs could write the file at the same moment, so ask it first, but not for each of many files.
-        const isDown = Date.now() - this.noDaemonAt < RETRY_MS
-        const lost = isDown && !this.rpc ? null : await this.connect()
+        const lost = this.isDown() && !this.rpc ? null : await this.connect()
         if (lost?.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
         const rpc = this.rpc
         if (!rpc) return this.changeOffline(path, change)

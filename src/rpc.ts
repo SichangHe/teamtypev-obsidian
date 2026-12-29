@@ -17,7 +17,7 @@ export class Lost extends Error {
     }
 }
 
-type Pending = {resolve: () => void; reject: (e: Error) => void}
+type Pending = {resolve: (result: any) => void; reject: (e: Error) => void}
 
 const ANSWER_TIMEOUT_MS = 15000
 
@@ -31,6 +31,8 @@ export class Rpc {
     private timer = 0
     private ended = false
     private closing = false
+    /** The daemon saves the session and number of each edit with it, and tells the last number (`applied`). Older ones end the connection when asked. */
+    namesEdits = false
 
     constructor(
         cmd: string,
@@ -45,7 +47,8 @@ export class Rpc {
         this.proc.stdin!.on("error", () => {})
     }
 
-    request(method: string, params: object): Promise<void> {
+    /** The daemon's `result`. */
+    request(method: string, params: object): Promise<any> {
         if (this.ended) return Promise.reject(new Lost("TeamTypeV is not connected"))
         const id = this.nextId++
         return new Promise((resolve, reject) => {
@@ -108,7 +111,7 @@ export class Rpc {
         this.pending.delete(msg.id)
         this.awaitAnswer()
         if (msg.error) p.reject(new Refused(msg.error.message))
-        else p.resolve()
+        else p.resolve(msg.result)
         if (this.closing) this.close()
     }
 }

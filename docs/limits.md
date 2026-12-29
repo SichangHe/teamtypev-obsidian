@@ -22,7 +22,8 @@ text can go wrong
   - their changes stay, and the earlier text may not come back
   - Obsidian's File recovery does bring it back
 - someone deletes a note that you have open: it comes back empty
-- the window in which `teamtypev` runs is closed while you type, or `teamtypev` crashes: the last text you typed can appear twice
+- the window in which `teamtypev` runs is closed while you type, or `teamtypev` or the computer crashes: the last text you typed can appear twice
+  - not if only the connection to it breaks, with a `teamtypev` new enough to number edits
   - stop it with Control+C instead: then this did not happen in 140 tries
 - another plugin changes every line of a note while others type in it: what they typed at that moment can be lost or moved
   - keeping the words and adding `- ` to each line, for example, is mostly fine

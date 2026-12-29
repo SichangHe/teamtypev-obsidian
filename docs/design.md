@@ -22,7 +22,11 @@ shared text (`src/session.ts`, `src/text.ts`)
 - `Doc.base`: the last text the daemon surely had
   - (re)opening sends `base` as the content, then the difference to the editor's text as edits, so the daemon merges both sides
   - sending the disk's text as content instead would delete what others typed meanwhile
-  - gap: an edit that the daemon applied but did not answer before its connection ended is inserted twice, e.g. when closing its window ends the daemon (SIGHUP); on Control+C (SIGINT) it answers first
+  - an edit without an answer may be in the daemon or not, and the text alone cannot tell: someone else may have typed the same
+    - so each edit carries the `session` of its `open` and a number `n`, which the daemon saves with it
+    - after a break, `applied` tells the last number it has and ends that session for older connections, as a killed client's edits may still arrive; `base` becomes the text right after that edit (`settleUnanswered`)
+    - only if the daemon answers `daemonWriter` with `namedEdits: 1`: an older one ends the connection at an unknown request. With it, such an edit is inserted twice, never lost
+  - gap: if Obsidian saves such an edit to the disk while no daemon runs, the daemon must tell from the file whether it is the one it has; it can be inserted twice
 - a tab gets a new CodeMirror state for each file; `ViewPlugin.destroy` ends sharing at that moment, before an edit of the old file can reach the new one
 
 tabs (`src/main.ts`)
@@ -56,7 +60,9 @@ Obsidian's file operations (`src/adapter.ts`)
 without a daemon
 - tabs in a folder with `.teamtypev` are managed the same way, so reconnecting needs no special case
 - if `teamtypev client` cannot run, or ends before its first answer (no daemon, or one too old), Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk
-- other programs can change the file then, as can a daemon that still runs when only the connection ended: `onDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one
+- other programs can change the file then: `mergeDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one
+  - first `onDisk` tries to connect: if only the connection ended, the daemon goes on writing the file, and merging that by comparing characters mixed up words of both people
+  - `Doc.disk` is only a text that the editor had too: the daemon may write others' text before it sends it, and if it dies in between, counting that as seen would delete it at the next save
 - if a daemon is there but does not answer for 15 s, the save fails; Obsidian says so and keeps the text in its File recovery
 
 Obsidian versions
@@ -69,4 +75,5 @@ ignored files
 - the daemon decides; a refused file is left to Obsidian until the next connection or change of an ignore file
 
 tests: `test/e2e/scenarios.cjs`, with `strace` on Linux to check that Obsidian never writes shared notes; `.github/workflows/test.yml` runs them on Linux and on Intel and Apple Macs
+- `kill` kills `teamtypev` or its client again and again while both type; `KEEP_GOING=1` only counts, for comparing two builds
 - `chaos` does random things from both sides for 25 s and checks that each typed word is there exactly once; `SEED=n` repeats a run, though not its timing
