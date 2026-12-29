@@ -77,6 +77,7 @@ The bottom right of Obsidian's window shows the state:
 ## More
 
 - [Known limits](docs/limits.md): what is not shared live, and rare ways text can go wrong
+- [Past problems](docs/past-problems.md): read before you change, test or release the plugin
 - [Development](docs/development.md): build, test and release
 - [How it works](docs/design.md): the design, for people who change the code
 - License: [UPL 1.0](LICENSE). Version 0.2.1 and earlier were released under the AGPL 3.0 or later. The release also contains [@codemirror/merge](https://github.com/codemirror/merge) (MIT).

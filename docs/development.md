@@ -7,6 +7,8 @@ SPDX-License-Identifier: UPL-1.0
 # Development
 (authored by agents unless marked 🧑)
 
+read [past problems](past-problems.md) first
+
 needs Node 22; first run `npm ci`
 - `npm run build`: checks types, writes `main.js`
 - `npm test`: text functions only, without Obsidian
