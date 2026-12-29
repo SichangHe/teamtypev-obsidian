@@ -64,9 +64,14 @@ without a daemon
   - first `onDisk` tries to connect: if only the connection ended, the daemon goes on writing the file, and merging that by comparing characters mixed up words of both people
   - a daemon that ends can write twice, the second time with one more word of ours: `Doc.diskBases` are the texts it may have had, with what the first write brought; compared with the first write alone, that word looked new and was inserted again
     - noted as the connection ends: `recent` keeps 200 texts, so after much typing without a connection the right one was gone, and the words that the closest one left had more than the disk were deleted
-  - a daemon can start just as Obsidian saves (`save`), and nothing locks the file
-    - it may write over Obsidian's text without having seen it: so read the file back, and `base` is what is there
-    - Obsidian may write over others' text that the daemon just wrote, which then counts as deleted: so read until the file brings nothing new, and do no slow work between that and writing; a gap of some ms stays
+  - a daemon can start or end just as Obsidian saves, and nothing locks the file; still neither can destroy what the other wrote (`changeFile`)
+    - a daemon always puts a new file in place of the old one and merges what it displaced; it never writes into a file
+    - so Obsidian writes into the file through the handle it read it with: if a daemon replaced it meanwhile, that goes to the displaced file, and reading the path again shows it
+    - all without waiting, so nothing is typed meanwhile; then `base` is only a text that really is on the disk
+    - not covered: another program that writes into the same file within the same microseconds
+  - which of our texts the daemon had as it wrote is a guess: the newest one from which nothing must be deleted (`DELETION_BY_DAEMON`)
+    - before, deleting cost only double, and characters of others' words that ours have too made a too new text look closer: our newest words were deleted or mixed with others'
+    - if both type at the same place, others' words with the characters we typed next can still look like ours; only a daemon that keeps the edits' numbers on disk could tell
   - `Doc.disk` is only a text that the editor had too: the daemon may write others' text before it sends it, and if it dies in between, counting that as seen would delete it at the next save
 - if a daemon is there but does not answer for 15 s, the save fails; Obsidian says so and keeps the text in its File recovery
 

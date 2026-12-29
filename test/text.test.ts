@@ -4,7 +4,8 @@
 
 import {ChangeSet, Text} from "@codemirror/state"
 import assert from "node:assert/strict"
-import {deltas2specs, diffTexts, mergeInto, offset2pos, pos2offset, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change} from "../src/text"
+import {readFileSync} from "fs"
+import {deltas2specs, DELETION_BY_DAEMON, diffTexts, mergeInto, offset2pos, pos2offset, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change} from "../src/text"
 
 const doc = toText("你好😀世界\nabc\n")
 // 😀 is 2 UTF-16 units but 1 protocol character.
@@ -151,6 +152,40 @@ for (let i = 0; i < 400; i++) {
     assert.deepEqual(theirs(result), theirs(texts.at(-1)!.toString().split("\n")))
     assert.deepEqual(result.filter((l) => /^(- )?p/.test(l)), written.split("\n").filter((l) => /^(- )?p/.test(l)))
 }
+// A daemon that ends writes one of our texts with others' new words, which are much like ours: every word stays whole, once.
+for (let i = 0; i < 1000; i++) {
+    let n = random(3000)
+    const lines = ["头", "中", "尾"]
+    const ownLine = random(3)
+    const texts = [toText(lines.join("\n"))]
+    const own: string[] = []
+    for (let j = 1 + random(60); j > 0; j--) {
+        own.push(`甲${n++}；`)
+        lines[ownLine] += own.at(-1)
+        // Others' words that both have.
+        if (!random(6)) lines[random(3)] += `乙${n++}；`
+        texts.push(toText(lines.join("\n")))
+    }
+    const from = random(texts.length)
+    const written = texts[from].toString().split("\n")
+    const others = Array.from({length: random(40)}, () => `乙${n++}；`)
+    // Each others' word is at the end of a line or in the middle.
+    for (const word of others) {
+        const line = random(3)
+        const at = random(3) ? written[line].length : written[line].indexOf("；") + 1 || written[line].length
+        written[line] = written[line].slice(0, at) + word + written[line].slice(at)
+    }
+    const current = texts.at(-1)!
+    const result = mergeInto(current, texts, toText(written.join("\n")), DELETION_BY_DAEMON).apply(current).toString()
+    const words = (text: string) => text.match(/[甲乙][0-9]+；|[^；\n]/g)!.sort()
+    assert.deepEqual(words(result), [...words(current.toString()), ...others].sort())
+}
+// Recorded as four of our words were deleted, 甲1440 to 甲1444.
+const recorded = JSON.parse(readFileSync(new URL("daemon-ended.json", import.meta.url), "utf8")) as {text: string; read: string}
+const typed = recorded.text.match(/甲\d+；/g)!
+const typedTexts = typed.map((_, i) => toText(typed.slice(i).reduceRight((t, word) => t.replace(word, ""), recorded.text)))
+const recovered = mergeInto(toText(recorded.text), typedTexts, toText(recorded.read), DELETION_BY_DAEMON).apply(toText(recorded.text)).toString()
+for (const word of new Set([...typed, ...recorded.read.match(/乙\d+；/g)!])) assert.equal(recovered.split(word).length, 2, word)
 Date.now = realNow
 
 const remote = [

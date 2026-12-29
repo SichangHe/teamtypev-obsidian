@@ -553,21 +553,28 @@ module.exports = {
         await w.until("second shown", async () => (await a.text()).includes("乙二；"))
         assert.equal(await a.text(), `甲一；甲二；甲三；${START}乙一；乙二；\n`)
     },
-    /** A daemon that starts just as Obsidian saves writes over that, without what was typed since the last one ended. */
+    /** Without a connection, Obsidian saves; just as it does, a daemon puts another file in place, with or without others' text. */
     async overwritten(w) {
         const {a, daemons} = await begin(w, {[NOTE]: START})
         await a.open(NOTE)
         await a.shared(NOTE)
         w.stop(daemons.a, "SIGKILL")
         await w.until("noticed", async () => !(await a.status()).includes("connected"))
-        await w.change(NOTE, (t) => `${t}乙一；\n`)
-        // As if the daemon wrote right after Obsidian, before it could see that file.
-        await a.eval(`(()=>{const h=app.plugins.plugins.teamtypev.session.host;const f=h.writeDisk;h.writeDisk=async(p,t)=>{h.writeDisk=f;await f(p,t);await f(p,${JSON.stringify(START)});window.__written=true}})()`)
-        await a.cursorTo(0)
-        await a.type("甲一；")
-        await w.until("saved", () => a.eval("!!window.__written"))
+        let [own, others] = ["", ""]
+        for (const other of ["", "丙一；", "丙二；"]) {
+            others += other
+            // As a daemon does: a new file under the old name, here between reading and writing.
+            await a.eval(`(()=>{const h=app.plugins.plugins.teamtypev.session.host;const f=h.changeDisk.bind(h);window.__n=0;window.__f=f;h.changeDisk=(p,change)=>f(p,(old)=>{const text=change(old);if(!window.__n++){const fs=require("fs");fs.writeFileSync(p+".new",${JSON.stringify(`${own}${START}${others}\n`)});fs.renameSync(p+".new",p)}return text})})()`)
+            await a.cursorTo(0)
+            own = `甲${own.length}；${own}`
+            await a.type(own.slice(0, own.indexOf("；") + 1))
+            await w.until("saved", () => a.eval("window.__n>1"))
+            await a.eval("app.plugins.plugins.teamtypev.session.host.changeDisk=window.__f;1")
+            assert.equal(await a.text(), `${own}${START}${others}\n`)
+            assert.equal(w.read("a", NOTE), `${own}${START}${others}\n`)
+        }
         daemons.a = w.daemon("a")
-        await w.same("all there once", NOTE, (t) => t === `甲一；${START}乙一；\n`)
+        await w.same("all there once", NOTE, (t) => t === `${own}${START}${others}\n`)
     },
     /** The daemon's last file is only merged after much more was typed. */
     async late(w) {

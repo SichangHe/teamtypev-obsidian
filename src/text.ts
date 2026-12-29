@@ -257,9 +257,15 @@ export function diffTexts(before: Text, after: Text): Change[] {
     return out
 }
 
-/** Deleting counts double: newer text missing from a program's text looks deleted. */
-const cost = (n_deleted: number, n_inserted: number) => 2 * n_deleted + n_inserted
-const surplusCost = (n: number) => (n > 0 ? cost(n, 0) : cost(0, -n))
+/** What deleting a character costs, compared with inserting one. A program's text: newer text that it lacks looks deleted. */
+const DELETION_BY_PROGRAM = 2
+/**
+ * The same for a text that a daemon wrote. It lacks our newest words and has new ones of others. Those can share characters with ours,
+ * which then seem to be there; so any deletion counts more than all that others can have added.
+ */
+export const DELETION_BY_DAEMON = 1e6
+const cost = (n_deleted: number, n_inserted: number, deletion: number) => deletion * n_deleted + n_inserted
+const surplusCost = (n: number, deletion: number) => (n > 0 ? cost(n, 0, deletion) : cost(0, -n, deletion))
 
 /**
  * The least that the changes of `diffTexts` from a text to `written` can cost: in each unmatched part, the characters
@@ -272,7 +278,7 @@ class LeastCosts {
     /** For each part of `written`: the lines last compared with it, and how many more of each character they have. */
     private readonly parts = new Map<string, {lines: Uint32Array; surplus: Map<number, number>; least: number; n_chars: number}>()
 
-    constructor(written: Text) {
+    constructor(written: Text, private readonly deletion: number) {
         this.written = this.ids.of(written)
     }
 
@@ -298,7 +304,7 @@ class LeastCosts {
                 for (let i = 0; i < line.length; i++) {
                     const code = line.charCodeAt(i)
                     const n = surplus.get(code) ?? 0
-                    part!.least += surplusCost(n + by) - surplusCost(n)
+                    part!.least += surplusCost(n + by, this.deletion) - surplusCost(n, this.deletion)
                     surplus.set(code, n + by)
                 }
             }
@@ -327,14 +333,14 @@ class LeastCosts {
  * Every base gets a quick estimate, and those that may be closest a full comparison, the most promising first.
  * For 551 bases of 80 KB and changes all over: up to 1 s on Linux and Apple Macs, 3.5 s on Intel Macs of GitHub.
  */
-export function mergeInto(current: Text, bases: Text[], written: Text): ChangeSet {
-    const size = (changes: Change[]) => changes.reduce((n, c) => n + cost(c.to - c.from, c.insert.length), 0)
+export function mergeInto(current: Text, bases: Text[], written: Text, deletion = DELETION_BY_PROGRAM): ChangeSet {
+    const size = (changes: Change[]) => changes.reduce((n, c) => n + cost(c.to - c.from, c.insert.length, deletion), 0)
     let [base, own] = [bases[0], diffTexts(bases[0], written)]
     let best = {size: size(own), rank: 0}
-    const leastCosts = new LeastCosts(written)
+    const leastCosts = new LeastCosts(written, deletion)
     const others = bases.slice(1).reverse().flatMap((other, i) => {
         // The difference in length alone costs that much.
-        if (surplusCost(other.length - written.length) >= best.size) return []
+        if (surplusCost(other.length - written.length, deletion) >= best.size) return []
         return [{other, rank: i + 1, ...leastCosts.of(other)}]
     })
     let n_chars_left = MAX_COMPARED_CHARS

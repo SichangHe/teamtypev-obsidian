@@ -9,7 +9,7 @@ import {fileURLToPath, pathToFileURL} from "url"
 import type {Saving} from "./adapter"
 import {clearRemoteCursors, setRemoteCursor} from "./cursors"
 import {Lost, Refused, Rpc} from "./rpc"
-import {deltas2specs, diffTexts, mergeInto, offset2pos, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change, Delta, Range} from "./text"
+import {deltas2specs, DELETION_BY_DAEMON, diffTexts, mergeInto, offset2pos, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change, Delta, Range} from "./text"
 
 /** Marks transactions this plugin makes to bring an editor to the shared text. */
 const synced = Annotation.define<boolean>()
@@ -67,9 +67,10 @@ export interface Host {
     command(): string
     /** The shared directory around the vault, or null. */
     directory(): string | null
-    /** Reads and writes the file on disk, bypassing this plugin's hooks. */
+    /** Reads the file on disk, bypassing this plugin's hooks. */
     readDisk(path: string): Promise<string>
-    writeDisk(path: string, text: string): Promise<void>
+    /** `changeFile` of `file.ts`. */
+    changeDisk(path: string, change: (old: string | null) => string | null): boolean
     /** Calls `Session.attach` and `detach` to match the open tabs. */
     syncTabs(): void
     /** The text in `view` changed, `brought` to it from elsewhere or typed in it. */
@@ -83,6 +84,8 @@ export interface Host {
 const RETRY_MS = 3000
 /** Far more than change within the 2 s after which Obsidian saves. */
 const N_RECENT_TEXTS = 200
+/** Attempts to write a file that other programs write too. */
+const N_DISK_WRITES = 10
 const N_WRITTEN = 50
 /** Obsidian reads a note after each save, so this is 10 min of typing. */
 const N_READ = 300
@@ -123,7 +126,6 @@ export class Session {
     private moving = new Set<string>()
     /** Of files not shared by a tab, the latest texts that Obsidian read or wrote, oldest first, and the last it wrote. */
     private closed = new Map<string, Closed>()
-    private diskWrites = new Set<Promise<void>>()
     private stopped = false
     /** When connecting last found no usable daemon. */
     private noDaemonAt = 0
@@ -174,8 +176,6 @@ export class Session {
             if (!lost.isStuck) this.noDaemonAt = Date.now()
             return lost
         }
-        // A daemon that opens a file must already see what was written to disk without it.
-        await Promise.allSettled(this.diskWrites)
         if (this.stopped) {
             rpc.close()
             return new Lost("stopped")
@@ -299,9 +299,9 @@ export class Session {
         const later = doc.diskBases?.() ?? this.maybeOnDisk(doc)
         const bases = [doc.disk, ...later]
         doc.baseBeforeDisk ??= doc.base
-        doc.base = mergeInto(doc.base, bases, read).apply(doc.base)
+        doc.base = mergeInto(doc.base, bases, read, DELETION_BY_DAEMON).apply(doc.base)
         const before = doc.text
-        const changes = mergeInto(before, bases, read)
+        const changes = mergeInto(before, bases, read, DELETION_BY_DAEMON)
         if (!changes.empty) {
             this.setText(doc, changes.apply(before), "remote")
             this.showText(doc, changes)
@@ -613,28 +613,21 @@ export class Session {
                 }
             }
             if (lost.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
-            // Merging takes time, in which a daemon that starts can write others' text; writing over that would delete it.
-            for (let n_reads = 0; n_reads < 3; n_reads++) {
-                const read = await this.readText(doc.path)
+            for (let n_writes = 0; n_writes < N_DISK_WRITES; n_writes++) {
                 if (doc.live) return
-                if (!read || read.eq(doc.disk)) break
-                this.mergeDisk(doc, read)
-            }
-            const text = doc.text
-            const write = this.host.writeDisk(doc.path, text.toString()).then(async () => {
-                // A daemon that started meanwhile may have written over it, not knowing our text: then `base` must not have that.
-                const now = (await this.readText(doc.path)) ?? text
-                if (!now.eq(text)) {
-                    const texts = [...(doc.diskBases?.() ?? this.maybeOnDisk(doc)), text]
-                    doc.diskBases = () => texts
-                    this.mergeDisk(doc, now)
-                }
-                doc.base = doc.disk = now
+                let text = doc.text
+                const isThere = this.host.changeDisk(doc.path, (old) => {
+                    if (old !== null) this.mergeDisk(doc, toText(old.replace(/\r\n?/g, "\n")))
+                    text = doc.text
+                    return text.toString()
+                })
+                // Else a daemon that started or ends wrote meanwhile: `base` must not have text that it never saw.
+                if (!isThere) continue
+                doc.base = doc.disk = text
                 doc.unanswered = []
                 doc.baseBeforeDisk = doc.diskBases = null
-            })
-            this.diskWrites.add(write)
-            return await write.finally(() => this.diskWrites.delete(write))
+                return
+            }
         }
         throw new Error("the connection to TeamTypeV keeps ending")
     }
@@ -688,14 +681,13 @@ export class Session {
     }
 
     /** The disk may have changes of others that `change` was not made from, from before the connection ended. */
-    private async changeOffline(path: string, change: (disk: string) => string): Promise<string | null> {
-        const disk = await this.host.readDisk(path)
-        if (disk.includes("\r")) return null
-        const data = change(disk)
-        const write = this.host.writeDisk(path, data)
-        this.diskWrites.add(write)
-        await write.finally(() => this.diskWrites.delete(write))
-        return data
+    private changeOffline(path: string, change: (disk: string) => string): string | null {
+        for (let n_writes = 0; n_writes < N_DISK_WRITES; n_writes++) {
+            let data: string | null = null
+            const isThere = this.host.changeDisk(path, (old) => (data = old === null || old.includes("\r") ? null : change(old)))
+            if (isThere || data === null) return data
+        }
+        throw new Error("another program keeps writing the file")
     }
 
     /**

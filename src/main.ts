@@ -10,6 +10,7 @@ import * as os from "os"
 import * as path from "path"
 import {hookAdapter, Saving, VaultAdapter} from "./adapter"
 import {remoteCursors} from "./cursors"
+import {changeFile} from "./file"
 import {Session} from "./session"
 
 const MARKER = ".teamtypev"
@@ -115,13 +116,13 @@ export default class TeamTypeVPlugin extends Plugin {
         }
         // The daemon names files under the resolved directory.
         const root = (this.root = fs.realpathSync(adapter.getBasePath()))
-        const [read, write] = [adapter.read.bind(adapter), adapter.write.bind(adapter)]
+        const read = adapter.read.bind(adapter)
         const status = this.addStatusBarItem()
         const session = new Session({
             command: () => resolveCommand(this.settings.command),
             directory: () => findSharedDir(root),
             readDisk: (abs) => read(path.relative(root, abs)),
-            writeDisk: (abs, text) => write(path.relative(root, abs), text),
+            changeDisk: changeFile,
             syncTabs: () => this.syncTabs(session, root),
             shown: (cm, brought) => this.refreshTab(cm, brought),
             released: (cm, abs, saved) => this.releaseTab(cm, abs, saved),
