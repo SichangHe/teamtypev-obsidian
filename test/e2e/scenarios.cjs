@@ -506,6 +506,10 @@ module.exports = {
             await a.type(`开始${i}`)
             text = `开始${i}${text}`
             await w.same("typed", NOTE, (t) => t === text)
+            // Between the last edit that the daemon has and the next one: it must not go back as typed here.
+            await w.change(NOTE, (t) => `${t}间${i}\n`)
+            text += `间${i}\n`
+            await w.until("shown", async () => (await a.text()) === text)
             const pid = await a.eval(`window.__hold=${!isConnected},${session}.rpc.proc.pid`)
             process.kill(pid, "SIGSTOP")
             await a.type("未答")
@@ -529,6 +533,21 @@ module.exports = {
         await a.open(NOTE)
         await a.shared(NOTE)
         assert.equal(await a.text(), text)
+    },
+    /** A daemon that stops writes the file twice: first without the last word it got, then with it. */
+    async stopping(w) {
+        const {a, daemons} = await begin(w, {[NOTE]: START})
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        w.stop(daemons.a, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
+        await a.cursorTo(0)
+        for (const word of ["甲一；", "甲二；", "甲三；"]) await a.type(word)
+        w.write("a", NOTE, `甲一；${START}乙一；\n`)
+        await w.until("first shown", async () => (await a.text()).includes("乙一；"))
+        w.write("a", NOTE, `甲一；甲二；${START}乙一；乙二；\n`)
+        await w.until("second shown", async () => (await a.text()).includes("乙二；"))
+        assert.equal(await a.text(), `甲一；甲二；甲三；${START}乙一；乙二；\n`)
     },
     /**
      * Kills teamtypev or its client again and again for 45 s while both type; no word may be lost.

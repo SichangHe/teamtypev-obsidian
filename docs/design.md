@@ -62,6 +62,7 @@ without a daemon
 - if `teamtypev client` cannot run, or ends before its first answer (no daemon, or one too old), Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk
 - other programs can change the file then: `mergeDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one
   - first `onDisk` tries to connect: if only the connection ended, the daemon goes on writing the file, and merging that by comparing characters mixed up words of both people
+  - a daemon that ends can write twice, the second time with one more word of ours: `Doc.diskBases` are the texts it may have had, with what the first write brought; compared with the first write alone, that word looked new and was inserted again
   - `Doc.disk` is only a text that the editor had too: the daemon may write others' text before it sends it, and if it dies in between, counting that as seen would delete it at the next save
 - if a daemon is there but does not answer for 15 s, the save fails; Obsidian says so and keeps the text in its File recovery
 

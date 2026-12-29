@@ -38,6 +38,11 @@ interface Doc {
     base: Text
     /** The latest text on disk that the editor had too. The daemon may have written later texts since. */
     disk: Text
+    /**
+     * Without a connection: texts that a daemon may have written as it ended, with what was merged from the disk since. Without
+     * that, a word of ours that only a second write has looks new. Null: those of `recent` after `disk`.
+     */
+    diskBases: Text[] | null
     /** Edits sent in the latest `open` and not answered, each with the text right after it. The daemon may have them, also after the connection ended. */
     unanswered: {session: string; n: number; text: Text}[]
     /** `base` before changes from the disk came into it, which `unanswered` do not have. */
@@ -243,7 +248,7 @@ export class Session {
         const [saved, older] = [toText(disk), (this.closed.get(path)?.texts ?? []).map(toText)]
         // Another tab may have brought the editor text that it saved since this one read the file.
         const text = mergeInto(saved, [toText(onDisk), ...older], view.state.doc).apply(saved)
-        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, recent: [text], n_own: 1, written: older, read: [], unanswered: [], baseBeforeDisk: null, live: null, opening: null, n_refused: 0}
+        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, diskBases: null, recent: [text], n_own: 1, written: older, read: [], unanswered: [], baseBeforeDisk: null, live: null, opening: null, n_refused: 0}
         this.docs.set(path, fresh)
         this.byView.set(view, fresh)
         this.showText(fresh)
@@ -279,14 +284,16 @@ export class Session {
             return
         }
         // The daemon may have written what it had already sent.
-        const later = doc.recent.slice(doc.recent.findIndex((t) => t.eq(doc.disk)) + 1)
+        const later = doc.diskBases ?? doc.recent.slice(doc.recent.findIndex((t) => t.eq(doc.disk)) + 1)
         const bases = [doc.disk, ...later]
         doc.baseBeforeDisk ??= doc.base
         doc.base = mergeInto(doc.base, bases, read).apply(doc.base)
-        const changes = mergeInto(doc.text, bases, read)
+        const before = doc.text
+        const changes = mergeInto(before, bases, read)
         if (!changes.empty) {
-            this.setText(doc, changes.apply(doc.text), "remote")
+            this.setText(doc, changes.apply(before), "remote")
             this.showText(doc, changes)
+            doc.diskBases = later.map((text) => mergeInto(text, [before], doc.text).apply(text))
         }
         doc.disk = read
     }
@@ -374,7 +381,7 @@ export class Session {
         const live: Live = {rpc, session: crypto.randomUUID(), sent: 0, received: 0, held: []}
         doc.live = live
         doc.unanswered = []
-        doc.baseBeforeDisk = null
+        doc.baseBeforeDisk = doc.diskBases = null
         const opened = rpc.request("open", {uri: doc.uri, content: wellFormed(doc.base.toString()), daemonWrites: true, ...(rpc.namesEdits && {session: live.session})})
         this.sendChanges(doc, doc.base, diffTexts(doc.base, doc.text))
         try {
@@ -601,7 +608,7 @@ export class Session {
             const write = this.host.writeDisk(doc.path, text.toString()).then(() => {
                 doc.base = doc.disk = text
                 doc.unanswered = []
-                doc.baseBeforeDisk = null
+                doc.baseBeforeDisk = doc.diskBases = null
             })
             this.diskWrites.add(write)
             return await write.finally(() => this.diskWrites.delete(write))
