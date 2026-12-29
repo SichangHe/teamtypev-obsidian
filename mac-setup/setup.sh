@@ -10,6 +10,9 @@ umask 077
 obsidian_min=1.16.2
 bin="$HOME/.local/bin"
 plugin="$HOME/Library/Application Support/TeamTypeV/obsidian-plugin"
+own_obsidian="$HOME/Applications/Obsidian.app"
+# Settings and list of folders of an Obsidian that this script installed, apart from those of any other Obsidian.
+own_data="$HOME/Library/Application Support/TeamTypeV/obsidian"
 launcher="$HOME/Desktop/开始协作.command"
 launcher_mark='# TeamTypeV launcher'
 
@@ -28,11 +31,11 @@ fetch() {
   echo "$2  $3" | shasum -a 256 -c - >/dev/null 2>&1 || die "下载的文件校验失败，请联系小助手。"
 }
 
-# The newest version that the app or an update it downloaded for itself has.
+# obsidian_version APP DATA: the newest version that the app or an update it downloaded into DATA has.
 obsidian_version() {
   {
     defaults read "$1/Contents/Info" CFBundleShortVersionString || true
-    ls "$HOME/Library/Application Support/obsidian" | sed -n 's/^obsidian-\([0-9.]*\)\.asar$/\1/p'
+    ls "$2" | sed -n 's/^obsidian-\([0-9.]*\)\.asar$/\1/p'
   } 2>/dev/null | sort -V | tail -n 1
 }
 
@@ -57,13 +60,14 @@ main() {
   trap 'exit 1' INT TERM HUP
 
   # The launcher opens the user's own Obsidian if there is one, otherwise the one for all users.
-  own="$HOME/Applications/Obsidian.app"
   need_obsidian=
-  if [ -e "$own" ]; then
-    version=$(obsidian_version "$own")
+  data="$HOME/Library/Application Support/obsidian"
+  if [ -e "$own_obsidian" ]; then
+    [ ! -d "$own_data" ] || data=$own_data
+    version=$(obsidian_version "$own_obsidian" "$data")
     at_least "$obsidian_min" "$version" ||
       die "你的 Obsidian 是 ${version:-未知} 版，协作需要 $obsidian_min 或更新的版本。请在“访达”里按 ⇧⌘G，输入 ~/Applications，按回车，把里面的 Obsidian 移到废纸篓（笔记会保留），再运行一次安装命令。"
-  elif [ ! -d /Applications/Obsidian.app ] || ! at_least "$obsidian_min" "$(obsidian_version /Applications/Obsidian.app)"; then
+  elif [ ! -d /Applications/Obsidian.app ] || ! at_least "$obsidian_min" "$(obsidian_version /Applications/Obsidian.app "$data")"; then
     need_obsidian=1
   fi
 
@@ -83,8 +87,8 @@ main() {
     mkdir "$tmp/mount"
     hdiutil attach "$tmp/Obsidian.dmg" -nobrowse -readonly -quiet -mountpoint "$tmp/mount" || die "无法打开 Obsidian 安装包。"
     ditto "$tmp/mount/Obsidian.app" "$tmp/Obsidian.app"
-    mkdir -p "${own%/*}"
-    mv "$tmp/Obsidian.app" "$own"
+    mkdir -p "${own_obsidian%/*}" "$own_data"
+    mv "$tmp/Obsidian.app" "$own_obsidian"
   fi
 
   mkdir -p "$bin" "${plugin%/*}" "$HOME/Desktop"
@@ -127,11 +131,11 @@ is_private() {
 open_obsidian() {
   set -- -AppleLanguages '(zh-Hans)'
   app="$HOME/Applications/Obsidian.app"
+  own_data="$HOME/Library/Application Support/TeamTypeV/obsidian"
   if [ ! -d "$app" ]; then
     app=/Applications/Obsidian.app
-  elif [ -d /Applications/Obsidian.app ]; then
-    # That one, often older, keeps its own settings and list of folders, and can be open as well.
-    set -- "$@" "--user-data-dir=$HOME/Library/Application Support/TeamTypeV/obsidian"
+  elif [ -d "$own_data" ]; then
+    set -- "$@" "--user-data-dir=$own_data"
   fi
   open -n -a "$app" --args "$@" || echo "无法打开 Obsidian，请联系小助手。"
 }
