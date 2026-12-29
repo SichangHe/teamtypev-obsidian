@@ -5,6 +5,7 @@
 const assert = require("assert/strict")
 const fs = require("fs")
 const path = require("path")
+const {record} = require("./record.cjs")
 
 const NOTE = "第一章.md"
 const START = "第一章\n\n你好，世界。\n"
@@ -610,6 +611,7 @@ module.exports = {
         await a.shared(NOTE)
         const session = "app.plugins.plugins.teamtypev.session"
         if (process.env.DISK_LATE) await a.eval(`(s=>{const f=s.onDisk;s.onDisk=async function(p){await new Promise((r)=>setTimeout(r,${Number(process.env.DISK_LATE)}));return f.call(this,p)}})(${session})`)
+        await a.eval(record(session))
         const signal = (pid, name) => process.kill(pid, name)
         let words = []
         let n = 0
@@ -626,6 +628,7 @@ module.exports = {
             // One kind always leaves edits without an answer, so it comes first.
             const [how, downMs] = (!n_rounds++ && kinds.find(([how]) => how === "frozen client")) || kinds[random(kinds.length)]
             words = []
+            await a.eval('window.__record=[];1')
             // Not while typing: a slow page would answer late, and the longer typing would slow it more.
             const client = await a.eval(`${session}.rpc.proc.pid`)
             await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;e.focus();const l=${random(3)};e.setCursor(l,e.getLine(l).length)})()`)
@@ -676,6 +679,8 @@ module.exports = {
             total.lost += lost.length > 0
             const mayRepeat = how === "daemon" || !(await a.eval(`!!${session}.rpc?.namesEdits`))
             n_unanswered += Math.max(0, unanswered)
+            // What happened, to find the cause.
+            if (lost.length || twice.length) fs.writeFileSync(path.join(w.work, `fault-${faults.length + known.length}.json`), JSON.stringify({how, downMs, lost, twice, words, text, record: await a.eval("window.__record")}))
             if (lost.length || twice.length) (lost.length || !mayRepeat ? faults : known).push(`${kind}: lost ${lost}, twice ${twice}, of ${words.length}; unanswered ${unanswered}${lost.length ? `, in ${JSON.stringify(text)}` : ""}`)
             // Short texts again, or each round would be slower than the last.
             await a.eval("app.workspace.activeEditor.editor.setValue('头\\n中\\n尾\\n')")

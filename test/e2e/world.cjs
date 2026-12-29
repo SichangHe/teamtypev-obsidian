@@ -98,6 +98,7 @@ async function world(name) {
     }
 
     const w = {
+        work,
         dir,
         stop,
         sleep,

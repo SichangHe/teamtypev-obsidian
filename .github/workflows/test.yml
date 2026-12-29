@@ -10,6 +10,11 @@ on:
         description: Scenarios, separated by spaces (all if empty)
       seed:
         description: Seed of the scenario `chaos` (random if empty)
+      kill:
+        description: What the scenario `kill` kills, e.g. `SIGINT 0,daemon 4000` (anything if empty)
+      times:
+        description: How many times to run them
+        default: "1"
 permissions:
   contents: read
 jobs:
@@ -50,7 +55,15 @@ jobs:
           curl -fsSL "$TEAMTYPEV/teamtypev-universal-apple-darwin.tar.gz" | tar -xz
           echo "OBSIDIAN_DIR=$PWD/Obsidian.app" >> "$GITHUB_ENV"
           echo "TEAMTYPEV_BIN=$(find "$PWD" -name teamtypev -type f)" >> "$GITHUB_ENV"
-      - run: E2E_DIR=$RUNNER_TEMP/e npm run e2e -- $SCENARIOS
+      - run: npm run build; for i in $(seq ${TIMES:-1}); do E2E_DIR=$RUNNER_TEMP/e$i node test/e2e/run.cjs $SCENARIOS || failed=1; done; [ -z "$failed" ]
         env:
           SCENARIOS: ${{ inputs.scenarios }}
           SEED: ${{ inputs.seed }}
+          KILL: ${{ inputs.kill }}
+          TIMES: ${{ inputs.times }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: faults-${{ matrix.os }}
+          path: ${{ runner.temp }}/e*/kill/fault-*.json
+          if-no-files-found: ignore
