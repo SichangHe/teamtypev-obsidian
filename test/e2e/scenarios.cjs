@@ -539,22 +539,46 @@ module.exports = {
         const {a, daemons} = await begin(w, {[NOTE]: START})
         await a.open(NOTE)
         await a.shared(NOTE)
-        w.stop(daemons.a, "SIGKILL")
-        await w.until("noticed", async () => !(await a.status()).includes("connected"))
         await a.cursorTo(0)
+        // The daemon may have had any of these as it ended.
+        const pid = await a.eval("app.plugins.plugins.teamtypev.session.rpc.proc.pid")
+        process.kill(pid, "SIGSTOP")
         for (const word of ["甲一；", "甲二；", "甲三；"]) await a.type(word)
+        w.stop(daemons.a, "SIGKILL")
+        process.kill(pid, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
         w.write("a", NOTE, `甲一；${START}乙一；\n`)
         await w.until("first shown", async () => (await a.text()).includes("乙一；"))
         w.write("a", NOTE, `甲一；甲二；${START}乙一；乙二；\n`)
         await w.until("second shown", async () => (await a.text()).includes("乙二；"))
         assert.equal(await a.text(), `甲一；甲二；甲三；${START}乙一；乙二；\n`)
     },
+    /** The daemon's last file is only merged after much more was typed. */
+    async late(w) {
+        const {a, daemons} = await begin(w, {[NOTE]: START})
+        const session = "app.plugins.plugins.teamtypev.session"
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        await a.cursorTo(0)
+        const long = "长".repeat(400)
+        const pid = await a.eval(`${session}.rpc.proc.pid`)
+        process.kill(pid, "SIGSTOP")
+        await a.type(long)
+        w.stop(daemons.a, "SIGKILL")
+        process.kill(pid, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
+        // More texts than the plugin remembers.
+        await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;for(let i=0;i<205;i++)e.replaceRange("短",e.offsetToPos(400+i))})()`)
+        w.write("a", NOTE, `${long}${START}乙一；\n`)
+        await w.until("shown", async () => (await a.text()).includes("乙一；"))
+        assert.equal(await a.text(), `${long}${"短".repeat(205)}${START}乙一；\n`)
+    },
     /**
      * Kills teamtypev or its client again and again for 45 s while both type; no word may be lost.
      * None may be there twice either, unless the daemon died or cannot tell which edits it has: see docs/design.md.
      * Half of the clients are frozen first, so that the daemon applies edits whose answers do not arrive.
      * SIGHUP is what teamtypev gets when its window is closed, SIGINT on Control+C.
-     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000,SIGHUP 0`, picks what is killed and for how many ms it stays down; `KILL_MS` sets the 45 s.
+     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000,SIGHUP 0`, picks what is killed and for how many ms it stays down; `KILL_MS` sets the 45 s. With `ALONE`, the other person does not type.
      */
     async kill(w) {
         const random = (n) => Math.floor(Math.random() * n)
@@ -569,26 +593,27 @@ module.exports = {
             words.push(`${who}${n++}；`)
             return words.at(-1)
         }
-        const kinds = [["daemon", 0], ["daemon", 4000], ["SIGHUP", 0], ["SIGHUP", 4000], ["SIGINT", 0], ["SIGINT", 4000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL.split(",").includes(`${how} ${ms}`))
+        const kinds = [["daemon", 0], ["daemon", 4000], ["daemon", 10000], ["SIGHUP", 0], ["SIGHUP", 4000], ["SIGINT", 0], ["SIGINT", 4000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL.split(",").includes(`${how} ${ms}`))
         const [faults, known] = [[], []]
         const totals = {}
         let n_unanswered = 0
         for (const end = Date.now() + Number(process.env.KILL_MS ?? 45000); Date.now() < end;) {
             const [how, downMs] = kinds[random(kinds.length)]
             words = []
+            // Not while typing: a slow page would answer late, and the longer typing would slow it more.
+            const client = await a.eval(`${session}.rpc.proc.pid`)
             await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;e.focus();const l=${random(3)};e.setCursor(l,e.getLine(l).length)})()`)
             let typing = true
             const own = (async () => {
                 for (; typing; await w.sleep(random(8))) await a.type(word("甲"))
             })()
             const others = (async () => {
-                for (; typing; await w.sleep(random(60))) {
+                for (; typing && !process.env.ALONE; await w.sleep(random(60))) {
                     const line = random(3)
                     await w.change(NOTE, (t) => t.split("\n").map((x, i) => (i === line ? x + word("乙") : x)).join("\n"))
                 }
             })()
             await w.sleep(300 + random(700))
-            const client = await a.eval(`${session}.rpc.proc.pid`)
             if (!how.endsWith("client")) {
                 const {a: old} = daemons
                 old.kill(how === "daemon" ? "SIGKILL" : how)
@@ -617,7 +642,7 @@ module.exports = {
                 return rests && [now]
             }, 60000).then(([t]) => t)
             const [lost, twice] = [words.filter((x) => count(text, x) === 0), words.filter((x) => count(text, x) > 1)]
-            const kind = `${how}${downMs ? ", down 4 s" : ""}`
+            const kind = `${how}${downMs ? `, down ${downMs / 1000} s` : ""}`
             const total = (totals[kind] ??= {kills: 0, twice: 0, lost: 0})
             total.kills++
             total.twice += twice.length > 0

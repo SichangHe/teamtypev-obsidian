@@ -39,8 +39,8 @@ interface Doc {
     /** The latest text on disk that the editor had too. The daemon may have written later texts since. */
     disk: Text
     /**
-     * Without a connection: texts that a daemon may have written as it ended, with what was merged from the disk since. Without
-     * that, a word of ours that only a second write has looks new. Null: those of `recent` after `disk`.
+     * Without a connection: the texts that a daemon may have written before it ended, so none typed later, with what was merged from
+     * the disk since. Compared with others, a word of ours can look new or deleted. Null: not known yet.
      */
     diskBases: Text[] | null
     /** Edits sent in the latest `open` and not answered, each with the text right after it. The daemon may have them, also after the connection ended. */
@@ -192,6 +192,7 @@ export class Session {
         this.rpc = null
         this.host.status("not running")
         for (const doc of this.docs.values()) {
+            if (doc.live) doc.diskBases = this.maybeOnDisk(doc)
             doc.live = null
             for (const view of doc.views) view.dispatch({effects: clearRemoteCursors.of(null)})
         }
@@ -276,6 +277,12 @@ export class Session {
         return existsSync(path) ? toText((await this.host.readDisk(path)).replace(/\r\n?/g, "\n")) : null
     }
 
+    /** Texts newer than `disk` that the daemon may write now; `recent` alone can be too short while many edits wait for answers. */
+    private maybeOnDisk(doc: Doc): Text[] {
+        const later = doc.recent.slice(doc.recent.findIndex((t) => t.eq(doc.disk)) + 1)
+        return [...[doc.base, ...doc.unanswered.map((edit) => edit.text)].filter((t) => !isIn(later, t)), ...later]
+    }
+
     /** Without a connection, the changes of other programs come from the disk. */
     private mergeDisk(doc: Doc, read: Text) {
         if (doc.live) {
@@ -284,7 +291,7 @@ export class Session {
             return
         }
         // The daemon may have written what it had already sent.
-        const later = doc.diskBases ?? doc.recent.slice(doc.recent.findIndex((t) => t.eq(doc.disk)) + 1)
+        const later = (doc.diskBases ??= this.maybeOnDisk(doc))
         const bases = [doc.disk, ...later]
         doc.baseBeforeDisk ??= doc.base
         doc.base = mergeInto(doc.base, bases, read).apply(doc.base)
@@ -293,7 +300,7 @@ export class Session {
         if (!changes.empty) {
             this.setText(doc, changes.apply(before), "remote")
             this.showText(doc, changes)
-            doc.diskBases = later.map((text) => mergeInto(text, [before], doc.text).apply(text))
+            doc.diskBases = later.map((text) => changes.map(ChangeSet.of(diffTexts(before, text), before.length)).apply(text))
         }
         doc.disk = read
     }
