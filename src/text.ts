@@ -149,7 +149,7 @@ function spansByLines(a: string, b: string): readonly Span[] {
     return diff(x.codes, y.codes, LINE_DIFF_LIMITS).flatMap(({fromA, toA, fromB, toB}) => {
         const isLong = Math.min(x.starts[toA] - x.starts[fromA], y.starts[toB] - y.starts[fromB]) > CRUDE_CHARS
         if (!isLong) return compare(fromA, toA, fromB, toB)
-        // Too long to compare as one. A program that changes every line mostly keeps the words, or at least the number of lines.
+        // Too long to compare as one. A program that changes every line mostly keeps the words.
         const words = new LineIds()
         const wordsOf = (text: string, starts: number[], from: number, to: number) =>
             words.of(Text.of(Array.from({length: to - from}, (_, i) => text.slice(starts[from + i], starts[from + i + 1]).replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase())))
@@ -159,7 +159,7 @@ function spansByLines(a: string, b: string): readonly Span[] {
         let [doneA, doneB] = [fromA, fromB]
         for (const r of unmatchedLines(wordsA, wordsB, words.lines).map((r) => within({fromA, toA, fromB, toB}, [r])[0])) {
             out.push(...pairs(doneA, r.fromA, doneB))
-            out.push(...(r.toA - r.fromA === r.toB - r.fromB ? pairs(r.fromA, r.toA, r.fromB) : compare(r.fromA, r.toA, r.fromB, r.toB)))
+            out.push(...compare(r.fromA, r.toA, r.fromB, r.toB))
             ;[doneA, doneB] = [r.toA, r.toB]
         }
         return [...out, ...pairs(doneA, toA, doneB)]

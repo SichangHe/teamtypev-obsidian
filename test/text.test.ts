@@ -107,10 +107,13 @@ for (const [name, old, way] of ways) {
 for (const at of [0, 200, 351, 699]) {
     const base = rows.slice(0, 700)
     const theirs = [...base.slice(0, 350), "- OTHERS", ...base.slice(350)]
-    const written = [...base.slice(0, at).map(bulletAll), "end", ...base.slice(at).map(bulletAll)]
-    const lines = merged(theirs.join("\n"), [theirs.join("\n"), base.join("\n")], written.join("\n")).split("\n")
-    assert.deepEqual(lines.filter((l) => l !== "- OTHERS"), written)
-    assert.equal(lines.filter((l) => l === "- OTHERS").length, 1)
+    for (const way of [bulletAll, (l: string) => `${l} #tag`]) {
+        const written = [...base.slice(0, at).map(way), "end", ...base.slice(at).map(way)]
+        const lines = merged(theirs.join("\n"), [theirs.join("\n"), base.join("\n")], written.join("\n")).split("\n")
+        // With other words in each line, theirs may move, even into a line.
+        if (way === bulletAll) assert.deepEqual(lines.filter((l) => l !== "- OTHERS"), written)
+        assert.equal(lines.join("\n").split("- OTHERS").length, 2)
+    }
 }
 // A line that both have once, here the blank one, may have moved.
 const tasks = "Heading\n\ntask number 0 to be done\ntask number 1 to be done\ntask number 2 to be done"
