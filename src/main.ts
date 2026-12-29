@@ -116,12 +116,10 @@ export default class TeamTypeVPlugin extends Plugin {
         }
         // The daemon names files under the resolved directory.
         const root = (this.root = fs.realpathSync(adapter.getBasePath()))
-        const read = adapter.read.bind(adapter)
         const status = this.addStatusBarItem()
         const session = new Session({
             command: () => resolveCommand(this.settings.command),
             directory: () => findSharedDir(root),
-            readDisk: (abs) => read(path.relative(root, abs)),
             changeDisk: changeFile,
             syncTabs: () => this.syncTabs(session, root),
             shown: (cm, brought) => this.refreshTab(cm, brought),

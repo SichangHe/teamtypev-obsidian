@@ -4,7 +4,7 @@
 
 import {Annotation, ChangeSet, Text, Transaction} from "@codemirror/state"
 import {EditorView, ViewUpdate} from "@codemirror/view"
-import {existsSync} from "fs"
+import {existsSync, readFileSync} from "fs"
 import {fileURLToPath, pathToFileURL} from "url"
 import type {Saving} from "./adapter"
 import {clearRemoteCursors, setRemoteCursor} from "./cursors"
@@ -67,8 +67,6 @@ export interface Host {
     command(): string
     /** The shared directory around the vault, or null. */
     directory(): string | null
-    /** Reads the file on disk, bypassing this plugin's hooks. */
-    readDisk(path: string): Promise<string>
     /** `changeFile` of `file.ts`. */
     changeDisk(path: string, change: (old: string | null) => string | null): boolean
     /** Calls `Session.attach` and `detach` to match the open tabs. */
@@ -239,7 +237,7 @@ export class Session {
         if (this.byView.has(view) || !this.canShare(path)) return
         // `open` would create a file that was deleted meanwhile.
         if (!existsSync(path)) return
-        const disk = await this.host.readDisk(path)
+        const disk = readFileSync(path, "utf8")
         const onDisk = base()
         if (onDisk === null || this.byView.has(view) || !this.canShare(path)) return
         const doc = this.docs.get(path)
@@ -265,20 +263,19 @@ export class Session {
      * only the connection ended, it goes on writing the file, and merging that by comparing texts can mix up words.
      */
     async onDisk(path: string) {
-        let read = await this.readText(path)
         const doc = this.docs.get(path)
-        // The connection may have ended during the read.
-        for (let attempt = 0; attempt < 2 && doc && !doc.live && !this.isDown() && this.docs.get(path) === doc; attempt++) {
-            const lost = await this.connect()
-            if (!lost) await doc.opening
-            read = await this.readText(path)
-            if (lost) break
-        }
-        if (doc && read && this.docs.get(path) === doc) this.mergeDisk(doc, read)
+        if (!doc) return
+        if (!doc.live && !this.isDown() && !this.readText(path)?.eq(doc.disk) && !(await this.connect())) await doc.opening
+        const read = this.readText(path)
+        if (read && this.docs.get(path) === doc) this.mergeDisk(doc, read)
     }
 
-    private async readText(path: string): Promise<Text | null> {
-        return existsSync(path) ? toText((await this.host.readDisk(path)).replace(/\r\n?/g, "\n")) : null
+    /**
+     * The text on disk now. Never wait between reading and using it: we may save newer text meanwhile, and the older one would then
+     * look like a change by others, which deletes what was typed since.
+     */
+    private readText(path: string): Text | null {
+        return existsSync(path) ? toText(readFileSync(path, "utf8").replace(/\r\n?/g, "\n")) : null
     }
 
     /** Texts newer than `disk` that the daemon may write now; `recent` alone can be too short while many edits wait for answers. */
@@ -658,7 +655,7 @@ export class Session {
         if (lost?.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
         const rpc = this.rpc
         if (!rpc) return this.changeOffline(path, change)
-        const disk = await this.host.readDisk(path)
+        const disk = readFileSync(path, "utf8")
         if (disk.includes("\r")) return null
         const uri = pathToFileURL(path).toString()
         try {

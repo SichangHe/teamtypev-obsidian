@@ -51,14 +51,15 @@ module.exports = {
         }
         const settled = await w.same("concurrent edits converge", NOTE, (t) => t.startsWith("乙开头\n") && t.includes("甲19；"))
         for (let i = 0; i < 20; i++) assert.equal(count(settled, `甲${i}；`), 1, `甲${i} is there once`)
-        assert.equal(await a.text(), settled)
+        // The daemon writes the file before it tells the editor.
+        await w.until("editor has it too", async () => (await a.text()) === settled)
         await w.sleep(3000) // Obsidian's autosave comes after 2 s
         assert.equal(w.read("a", NOTE), settled)
 
         // A program, such as another plugin, changes the open note.
         await a.eval(`app.vault.process(app.workspace.getActiveFile(), (t) => "程序\\n" + t).then(()=>1)`)
         await w.same("change by a program", NOTE, (t) => t === `程序\n${settled}`)
-        assert.equal(await a.text(), `程序\n${settled}`)
+        await w.until("editor has it too", async () => (await a.text()) === `程序\n${settled}`)
         a.assertNoDiskWrites(NOTE)
         assert.equal(await a.notices(), "")
     },
@@ -576,6 +577,21 @@ module.exports = {
         }
         daemons.a = w.daemon("a")
         await w.same("all there once", NOTE, (t) => t === `${own}${START}${others}\n`)
+    },
+    /** Without a connection, the text of a file must not be used once a newer one is saved, however late Obsidian's file system gives it. */
+    async slowReads(w) {
+        const {a, daemons} = await begin(w, {[NOTE]: START})
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        w.stop(daemons.a, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
+        await a.eval("(()=>{const f=app.vault.adapter.fsPromises;const r=f.readFile;app.vault.adapter.fsPromises=Object.create(f,{readFile:{value:async(...x)=>{const t=await r.apply(f,x);await new Promise((d)=>setTimeout(d,1500));return t}}})})()")
+        await a.cursorTo(0)
+        await a.type("甲一；")
+        await a.eval(`(()=>{const s=app.plugins.plugins.teamtypev.session;const [doc]=s.docs.values();s.noDaemonAt=Date.now();window.__reading=s.onDisk(doc.path);return s.save(doc)})()`)
+        assert.equal(w.read("a", NOTE), `甲一；${START}`)
+        await a.eval("window.__reading")
+        assert.equal(await a.text(), `甲一；${START}`)
     },
     /** The daemon's last file is only merged after much more was typed. */
     async late(w) {

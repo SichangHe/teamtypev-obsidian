@@ -67,6 +67,7 @@ without a daemon
   - a daemon can start or end just as Obsidian saves, and nothing locks the file; still neither can destroy what the other wrote (`changeFile`)
     - a daemon always puts a new file in place of the old one and merges what it displaced; it never writes into a file
     - so Obsidian writes into the file through the handle it read it with: if a daemon replaced it meanwhile, that goes to the displaced file, and reading the path again shows it
+    - never wait between reading the file and using it, or an older text arrives after we saved a newer one and seems to delete it
     - all without waiting, so nothing is typed meanwhile; then `base` is only a text that really is on the disk
     - not covered: another program that writes into the same file within the same microseconds
   - which of our texts the daemon had as it wrote is a guess: the newest one from which nothing must be deleted (`DELETION_BY_DAEMON`)
