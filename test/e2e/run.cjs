@@ -33,7 +33,7 @@ if (flag === "--one") {
         let out = ""
         for (const s of [p.stdout, p.stderr]) s.on("data", (d) => (out += d))
         p.on("close", (code) => {
-            console.log(`${code ? "FAIL" : "ok"} ${name} ${Math.round((Date.now() - t0) / 1000)} s${code ? `\n${out}` : ""}`)
+            console.log(`${code ? "FAIL" : "ok"} ${name} ${Math.round((Date.now() - t0) / 1000)} s${code ? `\n${out}` : (out.match(/^note: .*/gm) ?? []).map((l) => `\n${l}`).join("")}`)
             resolve(code)
         })
     })

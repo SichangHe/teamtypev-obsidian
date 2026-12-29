@@ -39,7 +39,8 @@ Obsidian's file operations (`src/adapter.ts`)
   - other texts come from programs and may be made from an older text: what they change against the closest recent text is applied to the current one (`mergeInto`)
   - so a program that saves an old text unchanged does not take back what others typed since; File recovery does mean to, and is told apart by its `forceAdd` right after the write (`hookAdapter`)
   - rare flaw: two quick writes of a program with a tiny edit of someone else between them can repeat that edit; the closest text is a guess
-  - in notes of 200 KB or more, the search for the closest text ends after 2 s, during which Obsidian does not react; an older text not reached by then can cost others' newest changes
+  - the search for the closest text has no time limit, or a slow computer would take a wrong one and undo others' changes; quick estimates come first, full comparisons only where needed
+  - Obsidian does not react during the search: see [limits.md](limits.md)
 - cards: notes shown on a canvas or embedded in another note (`hookCards`)
   - Obsidian tells tabs and cards of the same file each other's text as a whole (`quick-preview`), so the last one wins and drops what the other just typed
   - so the plugin remembers the text each card last showed; what was typed since then is merged as made from it, and the card gets the shared text back

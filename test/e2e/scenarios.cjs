@@ -404,7 +404,7 @@ module.exports = {
     },
     /** Random actions for 25 s; everything either person added must be there exactly once. `SEED` repeats a run. */
     async chaos(w) {
-        const seed = Number(process.env.SEED ?? Date.now() % 100000)
+        const seed = Number(process.env.SEED || Date.now() % 100000)
         let state = seed + 1
         const random = (n) => (state = (state * 48271) % 2147483647) % n
         const files = ["一.md", "二.md"]
@@ -461,8 +461,10 @@ module.exports = {
             read: async () => setMode((await mode()) === "source" ? "preview" : "source"),
             wait: () => w.sleep(random(2500)),
             async disconnect() {
-                await w.sleep(300) // else an edit that was not answered yet may appear twice, see docs/design.md
-                await a.eval("app.plugins.plugins.teamtypev.session.rpc?.proc.kill()&&1")
+                // An edit that was not answered yet may appear twice, see docs/design.md. An answer can take long on a slow computer.
+                const start = Date.now()
+                await w.until("answers", () => a.eval("(()=>{const r=app.plugins.plugins.teamtypev.session.rpc;if(r?.pending.size)return false;r?.proc.kill();return true})()"))
+                console.log(`note: SEED=${seed}, answers before a disconnect after ${Date.now() - start} ms`)
             },
         }
         const often = ["type", "type", "type", "type", "other", "other", "other", "program", "card", "card", "card", "open", "open", "close", "read", "read", "wait"]

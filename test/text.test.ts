@@ -4,7 +4,7 @@
 
 import {ChangeSet, Text} from "@codemirror/state"
 import assert from "node:assert/strict"
-import {deltas2specs, diffTexts, mergeInto, offset2pos, pos2offset, pos2offsetClamped, toEdits, toText, transactionChanges, Change} from "../src/text"
+import {deltas2specs, diffTexts, mergeInto, offset2pos, pos2offset, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change} from "../src/text"
 
 const doc = toText("你好😀世界\nabc\n")
 // 😀 is 2 UTF-16 units but 1 protocol character.
@@ -102,6 +102,26 @@ for (const [name, old, way] of ways) {
     assert.ok(result.startsWith(before) && result.endsWith(after), name)
     const theirs = current.toString().split("\n").slice(OTHERS_LINE, current.lines - old.length + OTHERS_LINE + 1).join("\n")
     assert.equal(result.slice(before.length, -after.length).replace("- ", ""), theirs, name)
+}
+// A line that both have once, here the blank one, may have moved.
+const tasks = "Heading\n\ntask number 0 to be done\ntask number 1 to be done\ntask number 2 to be done"
+const tasksOfOthers = tasks.replace("number 1 ", "number 1 OTHERS ")
+assert.match(merged(tasksOfOthers, [tasksOfOthers, tasks], "- Heading\n- task number 0 to be done\n- task number 1 to be done\n- task number 2 to be done\n"), /1 OTHERS /)
+// The base that is used is the one closest to what was written, whatever changed.
+for (let i = 0; i < 600; i++) {
+    const edited = (t: Text) => {
+        const from = random(t.length + 1)
+        return toText(wellFormed(t.replace(from, Math.min(t.length, from + random(4) * random(8)), toText(randomText(8))).toString()))
+    }
+    const texts = [toText(Array.from({length: 2 + random(i % 3 ? 10 : 150)}, () => randomText(20)).join("\n"))]
+    for (let j = random(12); j >= 0; j--) texts.push(edited(texts.at(-1)!))
+    const current = texts.at(-1)!
+    let written = texts[random(texts.length)]
+    if (random(2)) written = toText(written.toString().split("\n").filter(() => random(9)).map((l) => (random(3) ? `- ${l}` : l)).join("\n") + "\n")
+    for (let j = random(4); j > 0; j--) written = edited(written)
+    const size = (base: Text) => diffTexts(base, written).reduce((n, c) => n + 2 * (c.to - c.from) + c.insert.length, 0)
+    const closest = [current, ...[...texts].reverse()].reduce((a, b) => (size(b) < size(a) ? b : a))
+    assert.equal(mergeInto(current, [current, ...texts], written).apply(current).toString(), mergeInto(current, [closest], written).apply(current).toString())
 }
 // Others add lines to small and larger notes; a program changes other lines of any earlier text.
 for (let i = 0; i < 400; i++) {

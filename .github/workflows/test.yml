@@ -8,6 +8,8 @@ on:
         default: '["ubuntu-latest", "macos-15-intel", "macos-latest"]'
       scenarios:
         description: Scenarios, separated by spaces (all if empty)
+      seed:
+        description: Seed of the scenario `chaos` (random if empty)
 permissions:
   contents: read
 jobs:
@@ -51,3 +53,4 @@ jobs:
       - run: E2E_DIR=$RUNNER_TEMP/e npm run e2e -- $SCENARIOS
         env:
           SCENARIOS: ${{ inputs.scenarios }}
+          SEED: ${{ inputs.seed }}
