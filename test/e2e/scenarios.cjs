@@ -499,15 +499,20 @@ module.exports = {
         await w.same("typed", NOTE, (t) => t === `开始${START}`)
         const session = "app.plugins.plugins.teamtypev.session"
         const pid = await a.eval(`(()=>{const {rpc}=${session};const R=Object.getPrototypeOf(rpc);const {request}=R;
-            R.request=function(m,p){return m==="applied"?new Promise((r)=>setTimeout(r,2000)).then(()=>request.call(this,m,p)):request.call(this,m,p)};return rpc.proc.pid})()`)
+            R.request=function(m,p){return m==="applied"?new Promise((r)=>setTimeout(r,5000)).then(()=>request.call(this,m,p)):request.call(this,m,p)};return rpc.proc.pid})()`)
         process.kill(pid, "SIGSTOP")
         await a.type("未答")
         await w.sleep(200)
         process.kill(pid, "SIGKILL")
         await a.type("断线")
         await w.until("asks, if the daemon can tell", () => a.eval(`!!${session}.rpc&&${session}.rpc.proc.pid!==${pid}`))
+        // Now the file on disk is not what the tab was made from.
+        await w.change(NOTE, (t) => `${t}乙一\n`)
+        await w.until("on disk", () => w.read("a", NOTE).endsWith("乙一\n"))
+        // Obsidian saves 2 s after typing; that save waits for the answer too.
+        await w.sleep(2000)
         await a.eval("app.workspace.activeLeaf.detach()")
-        const text = `开始未答断线${START}`
+        const text = `开始未答断线${START}乙一\n`
         await w.same("everything typed", NOTE, (t) => t === text)
         await w.sleep(2500)
         assert.equal(w.read("b", NOTE), text)
