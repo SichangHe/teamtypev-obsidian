@@ -23,8 +23,3 @@ text can go wrong
   - Obsidian's File recovery does bring it back
 - someone deletes a note that you have open: it comes back empty
 - `teamtypev` crashes right after you type: that text can appear twice
-
-on a Mac, `teamtypev` of Dec 24, 2026 does not start in a folder with a long path
-- it says `path must be shorter than SUN_LEN`
-- limit: about 70 letters, or 23 Chinese characters
-- share a folder that is less deep
