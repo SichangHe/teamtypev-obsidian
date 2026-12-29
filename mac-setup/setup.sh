@@ -72,8 +72,8 @@ main() {
   fi
 
   echo "正在准备 TeamTypeV……"
-  fetch https://github.com/SichangHe/TeamTypeV/releases/download/mac-d968d5b/teamtypev-universal-apple-darwin-d968d5b.tar.gz \
-    524220fa14fff9aa762e03360f16489d49600c343795e16495d858ae30fa80b7 "$tmp/teamtypev.tar.gz"
+  fetch https://github.com/SichangHe/TeamTypeV/releases/download/mac-29e3322/teamtypev-universal-apple-darwin-29e3322.tar.gz \
+    0460975c06a4a8775507bbd5eadfcdbea8348be0c0853231b3813ac66badb4e0 "$tmp/teamtypev.tar.gz"
   tar -xzf "$tmp/teamtypev.tar.gz" -C "$tmp" teamtypev
   "$tmp/teamtypev" --version || die "TeamTypeV 无法在这台 Mac 上运行，请联系小助手。"
   fetch https://github.com/SichangHe/teamtypev-obsidian/releases/download/0.2.2/teamtypev-obsidian.zip \
