@@ -234,10 +234,23 @@ else
   ) &
 fi
 
-# teamtypev gets Control+C as well, and ends by itself.
+# Runs teamtypev until it ends by itself or by Control+C, which it gets as well. When this window is closed,
+# it gets that same signal instead of a hangup, which could make it lose track of the last words typed.
+run_teamtypev() {
+  (trap '' HUP; exec "$teamtypev" "$@") &
+  pid=$!
+  while :; do
+    status=0
+    wait "$pid" || status=$?
+    kill -0 "$pid" 2>/dev/null || return "$status"
+  done
+}
+
+pid=
 stopped=
 trap 'stopped=1' INT
-until "$teamtypev" "$@"; do
+trap 'stopped=1; trap "" HUP; [ -z "$pid" ] || kill -INT "$pid" 2>/dev/null' HUP TERM
+until run_teamtypev "$@"; do
   [ -z "$stopped" ] || break
   echo
   if [ "$1" = share ]; then
