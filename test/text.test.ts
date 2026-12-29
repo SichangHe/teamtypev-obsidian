@@ -59,6 +59,10 @@ assert.equal(asDaemon(many, all), "你😀 b\n".repeat(1000))
 const half = ChangeSet.of({from: 1, to: 2, insert: "\ude01"}, 2)
 assert.equal(asDaemon(toText("😀"), transactionChanges(toText("😀"), half, half.apply(toText("😀")))), "😁")
 
+// Merging must not depend on the speed of the computer: here an hour passes each time it looks at the clock.
+const realNow = Date.now
+let now = realNow()
+Date.now = () => (now += 3600000)
 const merged = (current: string, bases: string[], written: string) => mergeInto(toText(current), bases.map(toText), toText(written)).apply(toText(current)).toString()
 assert.equal(merged("甲乙 the rest of the note", ["甲乙 the rest of the note", "the rest of the note"], "the rest of the note 丙"), "甲乙 the rest of the note 丙")
 // A canvas card that builds on what it wrote, `long x`, while someone else added `r`.
@@ -67,11 +71,55 @@ assert.equal(merged("T long x r", ["T long x r", "T", "T long x"], "T long x y")
 const rows = Array.from({length: 4000}, (_, i) => `line ${i} ${(i * 7919) % 10007} lorem ipsum`)
 const theirs = rows.flatMap((l, i) => (i % 900 === 5 ? [l, `others ${i}`] : [l]))
 const bullets = (ls: string[]) => ls.map((l, i) => (i % 3 ? l : `- ${l}`))
-const start = Date.now()
+const start = performance.now()
 const reformatted = merged(theirs.join("\n"), [theirs.join("\n"), ...Array.from({length: 20}, (_, i) => rows.map((l, j) => (j === i ? `${l}q` : l)).join("\n")), rows.join("\n")].map((t, i, all) => (i ? all[all.length - i] : t)), bullets(rows).join("\n"))
 assert.equal(reformatted, bullets(rows).flatMap((l, i) => (i % 900 === 5 ? [l, `others ${i}`] : [l])).join("\n"))
-console.log(`20 bases of ${Math.round(reformatted.length / 1000)} KB: ${Date.now() - start} ms`)
+console.log(`20 bases of ${Math.round(reformatted.length / 1000)} KB: ${Math.round(performance.now() - start)} ms`)
 assert.equal(merged("new text", ["new text", "old"], "new texts"), "new texts")
+// Others type and delete in one line while a program changes the whole note, in several ways, from the oldest text.
+const OTHERS_LINE = 1000
+const bulletAll = (l: string) => (l ? `- ${l}` : l)
+const ways: [string, string[], (line: string, i: number) => string][] = [
+    ["a third of the lines", rows.slice(0, 3000), (l, i) => (i % 3 || i === OTHERS_LINE ? l : `- ${l}`)],
+    ["every line", rows.slice(0, 3000), bulletAll],
+    ["every line, but not the blank ones between", rows.slice(0, 3000).flatMap((l) => [l, ""]), bulletAll],
+    ["one line more", rows.slice(0, 3000), (l, i) => (i === 2999 ? `${l}\nend` : l)],
+]
+for (const [name, old, way] of ways) {
+    const texts = [toText(old.join("\n"))]
+    for (let i = 0; i < 550; i++) {
+        const last = texts.at(-1)!
+        const {from} = last.line(OTHERS_LINE + 1)
+        texts.push(i % 11 === 10 ? last.replace(from + 3, from + 4, Text.empty) : last.replace(from, from, toText(i % 50 ? "x" : "x\n")))
+    }
+    const current = texts.at(-1)!
+    const written = old.map(way)
+    const start = performance.now()
+    const result = mergeInto(current, [current, ...texts], toText(written.join("\n"))).apply(current).toString()
+    console.log(`551 bases of ${Math.round(texts[0].length / 1000)} KB, ${name}: ${Math.round(performance.now() - start)} ms`)
+    const before = written.slice(0, OTHERS_LINE).join("\n") + "\n"
+    const after = "\n" + written.slice(OTHERS_LINE + 1).join("\n")
+    assert.ok(result.startsWith(before) && result.endsWith(after), name)
+    const theirs = current.toString().split("\n").slice(OTHERS_LINE, current.lines - old.length + OTHERS_LINE + 1).join("\n")
+    assert.equal(result.slice(before.length, -after.length).replace("- ", ""), theirs, name)
+}
+// Others add lines to small and larger notes; a program changes other lines of any earlier text.
+for (let i = 0; i < 400; i++) {
+    const texts = [toText(Array.from({length: 3 + random(i % 4 ? 12 : 300)}, (_, j) => (random(4) ? `p${j} ${randomText(6).replace(/\n/g, "")}` : "")).join("\n"))]
+    const n_added = 1 + random(12)
+    for (let j = 0; j < n_added; j++) {
+        const last = texts.at(-1)!
+        const {to} = last.line(1 + random(last.lines))
+        texts.push(last.replace(to, to, toText(`\nothers' line ${"#".repeat(3 + random(9))} ${j}.`)))
+    }
+    const from = random(texts.length)
+    const written = texts[from].toString().split("\n").map((l) => (l.startsWith("p") && !random(3) ? `- ${l}` : l)).join("\n")
+    const result = merged(texts.at(-1)!.toString(), texts.map(String), written).split("\n")
+    const theirs = (ls: string[]) => ls.filter((l) => l.startsWith("others'")).sort()
+    assert.deepEqual(theirs(result), theirs(texts.at(-1)!.toString().split("\n")))
+    assert.deepEqual(result.filter((l) => /^(- )?p/.test(l)), written.split("\n").filter((l) => /^(- )?p/.test(l)))
+}
+Date.now = realNow
 
 const remote = [
     {range: {start: {line: 0, character: 0}, end: {line: 0, character: 1}}, replacement: "x"},

@@ -24,13 +24,18 @@ export interface Change {
     insert: Text
 }
 
-/** Bounds the time spent comparing two very different texts; the result is then coarser, never wrong. */
-const DIFF_LIMITS = {scanLimit: 1000, timeout: 200}
+/**
+ * Bound the work of comparing two very different texts; the result is then coarser, never wrong.
+ * No limit is a time: a slow computer must merge as a fast one does.
+ */
+const DIFF_LIMITS = {scanLimit: 1000}
+/** From this length on, `diff` with these limits looks only for long common parts. */
+const CRUDE_CHARS = 16 * DIFF_LIMITS.scanLimit
 /** Longer parts are compared by lines first, which stays exact for many changes. */
 const BY_LINES_CHARS = 1000
-const LINE_DIFF_LIMITS = {scanLimit: 10000, timeout: 200}
-/** Time to look for the text that a program's text was made from, among hundreds of a large note. */
-const MERGE_MS = 2000
+const LINE_DIFF_LIMITS = {scanLimit: 2000}
+/** Differing text to compare in full while looking for the text that a program's text was made from. */
+const MAX_COMPARED_CHARS = 1e6
 
 interface Span {
     fromA: number
@@ -39,12 +44,92 @@ interface Span {
     toB: number
 }
 
-function spans(a: string, b: string): readonly Span[] {
+/** Numbers each distinct line, so that lines compare quickly. Made for one merge, as it keeps every line. */
+class LineIds {
+    private readonly ids = new Map<string, number>()
+    readonly lines: string[] = []
+
+    of(text: Text): Uint32Array {
+        const out = new Uint32Array(text.lines)
+        let i = 0
+        for (const line of text.iterLines()) {
+            let id = this.ids.get(line)
+            if (id === undefined) {
+                id = this.lines.push(line) - 1
+                this.ids.set(line, id)
+            }
+            out[i++] = id
+        }
+        return out
+    }
+}
+
+/** For each line that `ids` has exactly once from `start` to `end`: its place + 1. */
+function uniqueLines(ids: Uint32Array, start: number, end: number, n_ids: number): Int32Array {
+    const at = new Int32Array(n_ids)
+    for (let i = start; i < end; i++) at[ids[i]] = at[ids[i]] ? -1 : i + 1
+    return at
+}
+
+/**
+ * The ranges of lines between the lines that `a` and `b` both have exactly once, in the same order; those are
+ * equal, as are the first and last lines. Time is linear, except for a sort of the common lines.
+ */
+function unmatchedLines(a: Uint32Array, b: Uint32Array, n_ids: number): Span[] {
+    let [start, endA, endB] = [0, a.length, b.length]
+    while (start < endA && start < endB && a[start] === b[start]) start++
+    while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) [endA, endB] = [endA - 1, endB - 1]
+    // The longest run of common lines in the same order in both: `ends[n]`, a place in `a`, ends the best run of n + 1.
+    const [ends, before] = [[] as number[], new Int32Array(endA - start)]
+    const [inA, inB] = [uniqueLines(a, start, endA, n_ids), uniqueLines(b, start, endB, n_ids)]
+    for (let i = start; i < endA; i++) {
+        if (inA[a[i]] < 0 || inB[a[i]] <= 0) continue
+        let [low, high] = [0, ends.length]
+        while (low < high) {
+            const mid = (low + high) >> 1
+            if (inB[a[ends[mid]]] < inB[a[i]]) low = mid + 1
+            else high = mid
+        }
+        before[i - start] = low ? ends[low - 1] : -1
+        ends[low] = i
+    }
+    const out: Span[] = []
+    let [toA, toB] = [endA, endB]
+    for (let i = ends.at(-1) ?? -1; i >= 0; i = before[i - start]) {
+        const j = inB[a[i]] - 1
+        if (i + 1 < toA || j + 1 < toB) out.push({fromA: i + 1, toA, fromB: j + 1, toB})
+        ;[toA, toB] = [i, j]
+    }
+    if (start < toA || start < toB) out.push({fromA: start, toA, fromB: start, toB})
+    return out.reverse()
+}
+
+const within = (outer: Span, inner: readonly Span[]) => inner.map((s) => ({fromA: outer.fromA + s.fromA, toA: outer.fromA + s.toA, fromB: outer.fromB + s.fromB, toB: outer.fromB + s.toB}))
+
+/** The changed parts, by characters. */
+function spans(a: Text, b: Text): readonly Span[] {
+    const [x, y] = [a.toString(), b.toString()]
     let [start, end] = [0, 0]
-    const shorter = Math.min(a.length, b.length)
-    while (start < shorter && a[start] === b[start]) start++
-    while (end < shorter - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
-    if (shorter - start - end < BY_LINES_CHARS) return diff(a, b, DIFF_LIMITS)
+    const shorter = Math.min(x.length, y.length)
+    while (start < shorter && x[start] === y[start]) start++
+    while (end < shorter - start && x[x.length - 1 - end] === y[y.length - 1 - end]) end++
+    if (shorter - start - end < BY_LINES_CHARS) return diff(x, y, DIFF_LIMITS)
+    const ids = new LineIds()
+    const [idsA, idsB] = [ids.of(a), ids.of(b)]
+    /** Lines at the end of the text have no line break after them, but one before them, which the other text may lack. */
+    const chars = (text: Text, from: number, to: number) => {
+        if (to < text.lines) return [text.line(from + 1).from, text.line(to + 1).from]
+        return [from ? text.line(from).to : 0, text.length]
+    }
+    return unmatchedLines(idsA, idsB, ids.lines.length).flatMap((r) => {
+        const [[fromA, toA], [fromB, toB]] = [chars(a, r.fromA, r.toA), chars(b, r.fromB, r.toB)]
+        const s = {fromA, toA, fromB, toB}
+        return within(s, spansByLines(x.slice(s.fromA, s.toA), y.slice(s.fromB, s.toB)))
+    })
+}
+
+function spansByLines(a: string, b: string): readonly Span[] {
+    if (Math.min(a.length, b.length) < BY_LINES_CHARS) return diff(a, b, DIFF_LIMITS)
     // Each distinct line becomes one character.
     const ids = new Map<string, number>()
     const encode = (text: string) => {
@@ -58,9 +143,15 @@ function spans(a: string, b: string): readonly Span[] {
     }
     const [x, y] = [encode(a), encode(b)]
     if (ids.size > 0xffff) return diff(a, b, DIFF_LIMITS)
-    return diff(x.codes, y.codes, LINE_DIFF_LIMITS).flatMap((c) => {
-        const [fromA, toA, fromB, toB] = [x.starts[c.fromA], x.starts[c.toA], y.starts[c.fromB], y.starts[c.toB]]
-        return diff(a.slice(fromA, toA), b.slice(fromB, toB), DIFF_LIMITS).map((d) => ({fromA: fromA + d.fromA, toA: fromA + d.toA, fromB: fromB + d.fromB, toB: fromB + d.toB}))
+    const compare = (fromA: number, toA: number, fromB: number, toB: number) => {
+        const s = {fromA: x.starts[fromA], toA: x.starts[toA], fromB: y.starts[fromB], toB: y.starts[toB]}
+        return within(s, diff(a.slice(s.fromA, s.toA), b.slice(s.fromB, s.toB), DIFF_LIMITS))
+    }
+    return diff(x.codes, y.codes, LINE_DIFF_LIMITS).flatMap(({fromA, toA, fromB, toB}) => {
+        // Too long to compare as one; a program that changes every line keeps their number.
+        const isLong = Math.min(x.starts[toA] - x.starts[fromA], y.starts[toB] - y.starts[fromB]) > CRUDE_CHARS
+        if (!isLong || toA - fromA !== toB - fromB) return compare(fromA, toA, fromB, toB)
+        return Array.from({length: toA - fromA}, (_, i) => compare(fromA + i, fromA + i + 1, fromB + i, fromB + i + 1)).flat()
     })
 }
 
@@ -135,7 +226,7 @@ export function toEdits(before: Text, changes: Change[]): {delta: Delta; after: 
 export function diffTexts(before: Text, after: Text): Change[] {
     if (before.eq(after)) return []
     const out: Change[] = []
-    for (const c of spans(before.toString(), after.toString())) {
+    for (const c of spans(before, after)) {
         let {fromA, toA, fromB, toB} = c
         if (splitsPair(before, fromA) || splitsPair(after, fromB)) {
             fromA--
@@ -155,22 +246,94 @@ export function diffTexts(before: Text, after: Text): Change[] {
     return out
 }
 
+/** Deleting counts double: newer text missing from a program's text looks deleted. */
+const cost = (n_deleted: number, n_inserted: number) => 2 * n_deleted + n_inserted
+const surplusCost = (n: number) => (n > 0 ? cost(n, 0) : cost(0, -n))
+
+/**
+ * About the least that it costs to change a text to `written`: in each unmatched part, the characters that one has
+ * more of. Consecutive texts are mostly the same, so only what differs from the text asked about before is counted:
+ * about 0.5 ms for 100 KB.
+ */
+class LeastCosts {
+    private readonly ids = new LineIds()
+    private readonly written: Uint32Array
+    /** For each part of `written`: the lines last compared with it, and how many more of each character they have. */
+    private readonly parts = new Map<string, {lines: Uint32Array; surplus: Map<number, number>; least: number; n_chars: number}>()
+
+    constructor(written: Text) {
+        this.written = this.ids.of(written)
+    }
+
+    of(text: Text): {least: number; n_chars: number} {
+        const a = this.ids.of(text)
+        const total = {least: 0, n_chars: 0}
+        for (const {fromA, toA, fromB, toB} of unmatchedLines(a, this.written, this.ids.lines.length)) {
+            const {least, n_chars} = this.part(a.subarray(fromA, toA), fromB, toB)
+            total.least += least
+            total.n_chars += n_chars
+        }
+        return total
+    }
+
+    private part(lines: Uint32Array, fromB: number, toB: number) {
+        const key = `${fromB} ${toB}`
+        let part = this.parts.get(key)
+        const count = (ids: Uint32Array, by: 1 | -1, isWritten = false) => {
+            const {surplus} = part!
+            for (const id of ids) {
+                const line = this.ids.lines[id] + "\n"
+                part!.n_chars += isWritten ? line.length : by * line.length
+                for (let i = 0; i < line.length; i++) {
+                    const code = line.charCodeAt(i)
+                    const n = surplus.get(code) ?? 0
+                    part!.least += surplusCost(n + by) - surplusCost(n)
+                    surplus.set(code, n + by)
+                }
+            }
+        }
+        if (!part) {
+            part = {lines: new Uint32Array(), surplus: new Map(), least: 0, n_chars: 0}
+            this.parts.set(key, part)
+            count(this.written.subarray(fromB, toB), -1, true)
+        }
+        const old = part.lines
+        let [start, end] = [0, 0]
+        const shorter = Math.min(old.length, lines.length)
+        while (start < shorter && old[start] === lines[start]) start++
+        while (end < shorter - start && old[old.length - 1 - end] === lines[lines.length - 1 - end]) end++
+        count(old.subarray(start, old.length - end), -1)
+        count(lines.subarray(start, lines.length - end), 1)
+        part.lines = lines
+        return part
+    }
+}
+
 /**
  * `written` was made from one of `bases` (at least one: the likeliest, then others, the latest last), which may be older than `current`. Returns the changes to
  * `current` that `written` makes to the base it is closest to, so newer text stays.
+ *
+ * Every base gets a quick estimate, and those that may be closest a full comparison, the most promising first.
+ * TIMING
  */
 export function mergeInto(current: Text, bases: Text[], written: Text): ChangeSet {
-    // Deleting counts double: newer text missing from `written` looks deleted.
-    const size = (changes: Change[]) => changes.reduce((n, c) => n + 2 * (c.to - c.from) + c.insert.length, 0)
+    const size = (changes: Change[]) => changes.reduce((n, c) => n + cost(c.to - c.from, c.insert.length), 0)
     let [base, own] = [bases[0], diffTexts(bases[0], written)]
-    const end = Date.now() + MERGE_MS
-    for (const other of bases.slice(1).reverse()) {
-        if (Date.now() > end) break
-        // The difference in length alone is that much.
-        const longer = written.length - other.length
-        if (Math.max(longer, -2 * longer) >= size(own)) continue
+    let best = {size: size(own), rank: 0}
+    const leastCosts = new LeastCosts(written)
+    const others = bases.slice(1).reverse().flatMap((other, i) => {
+        // The difference in length alone costs that much.
+        if (surplusCost(other.length - written.length) >= best.size) return []
+        return [{other, rank: i + 1, ...leastCosts.of(other)}]
+    })
+    let n_chars_left = MAX_COMPARED_CHARS
+    for (const {other, rank, least, n_chars} of others.sort((a, b) => a.least - b.least)) {
+        if (least > best.size || n_chars_left < 0) break
+        if (least === best.size && rank > best.rank) continue
+        n_chars_left -= n_chars
         const changes = diffTexts(other, written)
-        if (size(changes) < size(own)) [base, own] = [other, changes]
+        const found = {size: size(changes), rank}
+        if (found.size < best.size || (found.size === best.size && rank < best.rank)) [base, own, best] = [other, changes, found]
     }
     return ChangeSet.of(own, base.length).map(ChangeSet.of(diffTexts(base, current), base.length))
 }
