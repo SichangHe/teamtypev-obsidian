@@ -578,7 +578,7 @@ module.exports = {
      * None may be there twice either, unless the daemon died or cannot tell which edits it has: see docs/design.md.
      * Half of the clients are frozen first, so that the daemon applies edits whose answers do not arrive.
      * SIGHUP is what teamtypev gets when its window is closed, SIGINT on Control+C.
-     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000,SIGHUP 0`, picks what is killed and for how many ms it stays down; `KILL_MS` sets the 45 s. With `ALONE`, the other person does not type.
+     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000,SIGHUP 0`, picks what is killed and for how many ms it stays down; `KILL_MS` sets the 45 s. With `ALONE`, the other person does not type. `DISK_LATE` delays the news of changed files by so many ms, as a Mac can.
      */
     async kill(w) {
         const random = (n) => Math.floor(Math.random() * n)
@@ -586,6 +586,7 @@ module.exports = {
         await a.open(NOTE)
         await a.shared(NOTE)
         const session = "app.plugins.plugins.teamtypev.session"
+        if (process.env.DISK_LATE) await a.eval(`(s=>{const f=s.onDisk;s.onDisk=async function(p){await new Promise((r)=>setTimeout(r,${Number(process.env.DISK_LATE)}));return f.call(this,p)}})(${session})`)
         const signal = (pid, name) => process.kill(pid, name)
         let words = []
         let n = 0
@@ -593,7 +594,7 @@ module.exports = {
             words.push(`${who}${n++}；`)
             return words.at(-1)
         }
-        const kinds = [["daemon", 0], ["daemon", 4000], ["daemon", 10000], ["SIGHUP", 0], ["SIGHUP", 4000], ["SIGINT", 0], ["SIGINT", 4000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL.split(",").includes(`${how} ${ms}`))
+        const kinds = [["daemon", 0], ["daemon", 4000], ["daemon", 10000], ["SIGHUP", 0], ["SIGHUP", 4000], ["SIGHUP", 10000], ["SIGINT", 0], ["SIGINT", 4000], ["SIGINT", 10000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL.split(",").includes(`${how} ${ms}`))
         const [faults, known] = [[], []]
         const totals = {}
         let n_unanswered = 0
