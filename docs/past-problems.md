@@ -25,6 +25,9 @@ testing
 - a fix of one loss brought another, twice (`512723d`, `e9150d6`), found only by hundreds of stops next to the last release under the same load
   - `kill` now records what happened, so replay the recorded case before and after a fix; a green run proves nothing about a rare fault
   - 5 of 32 against 2 of 32 does not tell 2 versions apart
+- many runs at once failed with "os error 24" (too many open files), also those of others on the same computer
+  - each `teamtypev` and Obsidian watches files, and Linux often allows only 128 inotify instances per user (`fs.inotify.max_user_instances`)
+  - at most 8 pairs of Obsidian at once worked (`E2E_JOBS`); do not count runs with this error
 
 releasing
 - users of the Mac installer kept the old build after a release
