@@ -489,33 +489,43 @@ module.exports = {
             throw new Error(`SEED=${seed}: ${e.message}\n${log.slice(-400).join(", ")}`)
         }
     },
-    /** The tab is closed while the plugin still waits to hear which edits the daemon has. */
+    /** A tab is closed after the connection broke: before there is a new one, and while the plugin waits to hear which edits the daemon has. */
     async closing(w) {
         const {a} = await begin(w, {[NOTE]: START})
+        const session = "app.plugins.plugins.teamtypev.session"
         await a.open(NOTE)
         await a.shared(NOTE)
-        await a.cursorTo(0)
-        await a.type("开始")
-        await w.same("typed", NOTE, (t) => t === `开始${START}`)
-        const session = "app.plugins.plugins.teamtypev.session"
-        const pid = await a.eval(`(()=>{const {rpc}=${session};const R=Object.getPrototypeOf(rpc);const {request}=R;
-            R.request=function(m,p){return m==="applied"?new Promise((r)=>setTimeout(r,5000)).then(()=>request.call(this,m,p)):request.call(this,m,p)};return rpc.proc.pid})()`)
-        process.kill(pid, "SIGSTOP")
-        await a.type("未答")
-        await w.sleep(200)
-        process.kill(pid, "SIGKILL")
-        await a.type("断线")
-        await w.until("asks, if the daemon can tell", () => a.eval(`!!${session}.rpc&&${session}.rpc.proc.pid!==${pid}`))
-        // Now the file on disk is not what the tab was made from.
-        await w.change(NOTE, (t) => `${t}乙一\n`)
-        await w.until("on disk", () => w.read("a", NOTE).endsWith("乙一\n"))
-        // Obsidian saves 2 s after typing; that save waits for the answer too.
-        await w.sleep(2000)
-        await a.eval("app.workspace.activeLeaf.detach()")
-        const text = `开始未答断线${START}乙一\n`
-        await w.same("everything typed", NOTE, (t) => t === text)
-        await w.sleep(2500)
-        assert.equal(w.read("b", NOTE), text)
+        await a.eval(`(()=>{const S=Object.getPrototypeOf(${session});const {tryConnect}=S;S.tryConnect=async function(){while(window.__hold)await new Promise((r)=>setTimeout(r,50));return tryConnect.call(this)};
+            const R=Object.getPrototypeOf(${session}.rpc);const {request}=R;
+            R.request=function(m,p){return m==="applied"?new Promise((r)=>setTimeout(r,5000)).then(()=>request.call(this,m,p)):request.call(this,m,p)}})()`)
+        let text = START
+        for (const [i, isConnected] of [false, true].entries()) {
+            await a.open(NOTE)
+            await a.shared(NOTE)
+            await a.cursorTo(0)
+            await a.type(`开始${i}`)
+            text = `开始${i}${text}`
+            await w.same("typed", NOTE, (t) => t === text)
+            const pid = await a.eval(`window.__hold=${!isConnected},${session}.rpc.proc.pid`)
+            process.kill(pid, "SIGSTOP")
+            await a.type("未答")
+            await w.sleep(200)
+            process.kill(pid, "SIGKILL")
+            await a.type("断线")
+            if (isConnected) await w.until("connected anew", () => a.eval(`!!${session}.rpc&&${session}.rpc.proc.pid!==${pid}`))
+            // Now the file on disk is not what the tab was made from.
+            await w.change(NOTE, (t) => `${t}乙${i}\n`)
+            await w.until("on disk", () => w.read("a", NOTE).endsWith(`乙${i}\n`))
+            // Obsidian saves 2 s after typing; that save waits too.
+            await w.sleep(2000)
+            await a.eval("app.workspace.activeLeaf.detach()")
+            await w.sleep(500)
+            await a.eval("window.__hold=false")
+            text = `开始${i}未答断线${text.slice(`开始${i}`.length)}乙${i}\n`
+            await w.same(`everything typed, ${isConnected ? "connected" : "not connected"}`, NOTE, (t) => t === text)
+            await w.sleep(2500)
+            assert.equal(w.read("b", NOTE), text)
+        }
         await a.open(NOTE)
         await a.shared(NOTE)
         assert.equal(await a.text(), text)
@@ -524,7 +534,8 @@ module.exports = {
      * Kills teamtypev or its client again and again for 45 s while both type; no word may be lost.
      * None may be there twice either, unless the daemon died or cannot tell which edits it has: see docs/design.md.
      * Half of the clients are frozen first, so that the daemon applies edits whose answers do not arrive.
-     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000`, picks one way: what is killed, and for how many ms it stays down.
+     * SIGHUP is what teamtypev gets when its window is closed, SIGINT on Control+C.
+     * With `KEEP_GOING`, faults are only counted. `KILL`, e.g. `daemon 4000,SIGHUP 0`, picks what is killed and for how many ms it stays down; `KILL_MS` sets the 45 s.
      */
     async kill(w) {
         const random = (n) => Math.floor(Math.random() * n)
@@ -539,11 +550,11 @@ module.exports = {
             words.push(`${who}${n++}；`)
             return words.at(-1)
         }
-        const kinds = [["daemon", 0], ["daemon", 4000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL === `${how} ${ms}`)
+        const kinds = [["daemon", 0], ["daemon", 4000], ["SIGHUP", 0], ["SIGHUP", 4000], ["SIGINT", 0], ["SIGINT", 4000], ["client", 0], ["frozen client", 0]].filter(([how, ms]) => !process.env.KILL || process.env.KILL.split(",").includes(`${how} ${ms}`))
         const [faults, known] = [[], []]
         const totals = {}
         let n_unanswered = 0
-        for (const end = Date.now() + 45000; Date.now() < end;) {
+        for (const end = Date.now() + Number(process.env.KILL_MS ?? 45000); Date.now() < end;) {
             const [how, downMs] = kinds[random(kinds.length)]
             words = []
             await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;e.focus();const l=${random(3)};e.setCursor(l,e.getLine(l).length)})()`)
@@ -559,8 +570,10 @@ module.exports = {
             })()
             await w.sleep(300 + random(700))
             const client = await a.eval(`${session}.rpc.proc.pid`)
-            if (how === "daemon") {
-                daemons.a.kill("SIGKILL")
+            if (!how.endsWith("client")) {
+                const {a: old} = daemons
+                old.kill(how === "daemon" ? "SIGKILL" : how)
+                await w.until("daemon ended", () => old.exitCode !== null || old.signalCode !== null)
                 await w.sleep(downMs)
                 daemons.a = w.daemon("a")
             } else {

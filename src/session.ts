@@ -310,7 +310,8 @@ export class Session {
         doc.views.delete(view)
         this.host.released(view, doc.path, this.savedText(doc))
         if (doc.views.size) return
-        if (!doc.opening) return this.drop(doc)
+        // A file that was deleted must not come back.
+        if (doc.live || doc.text.eq(doc.base) || !existsSync(doc.path)) return this.drop(doc)
         // The daemon does not have what was typed since the connection ended, and nobody else would send it.
         void this.save(doc).then(
             () => !doc.views.size && this.docs.get(doc.path) === doc && this.drop(doc),
