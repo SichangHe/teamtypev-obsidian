@@ -41,8 +41,9 @@ interface Doc {
     /**
      * Without a connection: the texts that a daemon may have written before it ended, so none typed later, with what was merged from
      * the disk since. Compared with others, a word of ours can look new or deleted. Null: not known yet.
+     * Made only when needed: with many texts that takes long, and what a daemon writes meanwhile must not be missed.
      */
-    diskBases: Text[] | null
+    diskBases: (() => Text[]) | null
     /** Edits sent in the latest `open` and not answered, each with the text right after it. The daemon may have them, also after the connection ended. */
     unanswered: {session: string; n: number; text: Text}[]
     /** `base` before changes from the disk came into it, which `unanswered` do not have. */
@@ -192,7 +193,10 @@ export class Session {
         this.rpc = null
         this.host.status("not running")
         for (const doc of this.docs.values()) {
-            if (doc.live) doc.diskBases = this.maybeOnDisk(doc)
+            if (doc.live) {
+                const texts = this.maybeOnDisk(doc)
+                doc.diskBases = () => texts
+            }
             doc.live = null
             for (const view of doc.views) view.dispatch({effects: clearRemoteCursors.of(null)})
         }
@@ -290,8 +294,9 @@ export class Session {
             if (isIn(doc.recent, read)) doc.disk = read
             return
         }
+        if (read.eq(doc.disk)) return
         // The daemon may have written what it had already sent.
-        const later = (doc.diskBases ??= this.maybeOnDisk(doc))
+        const later = doc.diskBases?.() ?? this.maybeOnDisk(doc)
         const bases = [doc.disk, ...later]
         doc.baseBeforeDisk ??= doc.base
         doc.base = mergeInto(doc.base, bases, read).apply(doc.base)
@@ -300,8 +305,8 @@ export class Session {
         if (!changes.empty) {
             this.setText(doc, changes.apply(before), "remote")
             this.showText(doc, changes)
-            doc.diskBases = later.map((text) => changes.map(ChangeSet.of(diffTexts(before, text), before.length)).apply(text))
         }
+        doc.diskBases = () => (changes.empty ? later : later.map((text) => changes.map(ChangeSet.of(diffTexts(before, text), before.length)).apply(text)))
         doc.disk = read
     }
 
@@ -608,15 +613,20 @@ export class Session {
                 }
             }
             if (lost.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
-            const read = await this.readText(doc.path)
-            if (read) this.mergeDisk(doc, read)
-            if (doc.live) return
+            // Merging takes time, in which a daemon that starts can write others' text; writing over that would delete it.
+            for (let n_reads = 0; n_reads < 3; n_reads++) {
+                const read = await this.readText(doc.path)
+                if (doc.live) return
+                if (!read || read.eq(doc.disk)) break
+                this.mergeDisk(doc, read)
+            }
             const text = doc.text
             const write = this.host.writeDisk(doc.path, text.toString()).then(async () => {
                 // A daemon that started meanwhile may have written over it, not knowing our text: then `base` must not have that.
                 const now = (await this.readText(doc.path)) ?? text
                 if (!now.eq(text)) {
-                    doc.diskBases = [...(doc.diskBases ?? this.maybeOnDisk(doc)), text]
+                    const texts = [...(doc.diskBases?.() ?? this.maybeOnDisk(doc)), text]
+                    doc.diskBases = () => texts
                     this.mergeDisk(doc, now)
                 }
                 doc.base = doc.disk = now
