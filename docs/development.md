@@ -16,6 +16,8 @@ end-to-end tests: real `teamtypev` and real Obsidian, on Linux or Mac
 - `OBSIDIAN_DIR=<extracted Obsidian> TEAMTYPEV_BIN=<teamtypev> npm run e2e [-- SCENARIO...]`
 - requirements and options: top of `test/e2e/run.cjs`
 - scenarios: `test/e2e/scenarios.cjs`
+- `chaos` acts at random: `SEED=<n>` repeats the choices, not the timing; the workflow has an input for it
+- a new `Date.now` in `test/text.test.ts` lets an hour pass at each look, so merging that depends on time fails on any computer
 - GitHub runs them on each push, on Linux and on Intel and Apple Macs: `.github/workflows/test.yml`
 
 release
