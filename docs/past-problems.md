@@ -14,8 +14,7 @@ testing
 - the tests turned red or green without a change here
   - they download the TeamTypeV release `nightly`, which is replaced in place
   - first compare the date of that release with the last good run
-- a new `nightly` was not tested with the plugin
-  - tests run only on a push or by hand: run the workflow after a new `nightly`, above all after changes of the daemon's protocol
+- a new `nightly` is tested with the plugin the day after (`releases.yml`), not before it is published
 - `chaos` failed once on an Apple Mac: `activeLeaf.view.editor` was undefined
   - Obsidian itself moves the focus to a canvas card some time after the card starts to be edited, here after the test had chosen a note to type in
   - in a test, wait until the card has the focus; a card that another tab hides never gets it
@@ -30,11 +29,9 @@ testing
   - at most 8 pairs of Obsidian at once worked (`E2E_JOBS`); do not count runs with this error
 
 releasing
-- users of the Mac installer kept the old build after a release
-  - `mac-setup/setup.sh` names the address and SHA-256 of one plugin release and one `mac-…` release of TeamTypeV
-  - update them after each release (`8f40016`, `59aeee9`)
+- `releases.yml` fails until `mac-setup/setup.sh` names the newest plugin and `mac-…` release: update it with each release
 - a change of the installer reaches users at once
-  - they run `setup.sh` straight from `main`, and no workflow here tests it
+  - they run `setup.sh` straight from `main`; `test/installer.sh` tests only its downloads
   - test it on real Intel and Apple Macs from a branch before it reaches `main`
 
 running

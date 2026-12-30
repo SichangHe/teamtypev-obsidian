@@ -1,0 +1,32 @@
+name: Releases
+on:
+  schedule: # GitHub ends this after 60 days without a commit
+    - cron: "17 5 * * *"
+  push:
+    paths: [mac-setup/**, test/installer.sh, .github/workflows/releases.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  installer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: test/installer.sh
+  nightly:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      new: ${{ steps.see.outputs.new }}
+    steps:
+      - id: see
+        name: Has the program been published anew since yesterday's run?
+        run: |
+          new=$(gh release view nightly -R SichangHe/TeamTypeV --json assets --jq '[.assets[].updatedAt | fromdate] | max > now - 90000')
+          echo "new=$new" | tee -a "$GITHUB_OUTPUT"
+  test:
+    needs: nightly
+    if: needs.nightly.outputs.new == 'true'
+    uses: ./.github/workflows/test.yml
