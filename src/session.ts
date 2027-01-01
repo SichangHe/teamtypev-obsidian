@@ -8,8 +8,9 @@ import {existsSync, readFileSync} from "fs"
 import {fileURLToPath, pathToFileURL} from "url"
 import type {Saving} from "./adapter"
 import {clearRemoteCursors, setRemoteCursor} from "./cursors"
-import {Lost, Refused, Rpc, saveWithoutDaemon} from "./rpc"
+import {Lost, Refused, Rpc, SAVE_TIMEOUT_MS, saveWithoutDaemon} from "./rpc"
 import {deltas2specs, DELETION_BY_DAEMON, diffTexts, mergeInto, offset2pos, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change, Delta, Range} from "./text"
+import {forgetUnsaved, keepUnsaved, readUnsaved, Sent, setAside} from "./unsaved"
 
 /** Marks transactions this plugin makes to bring an editor to the shared text. */
 const synced = Annotation.define<boolean>()
@@ -44,8 +45,14 @@ interface Doc {
      * Made only when needed: with many texts that takes long, and what a daemon writes meanwhile must not be missed.
      */
     diskBases: (() => Text[]) | null
-    /** Edits sent in the latest `open` and not answered, each with the text right after it. The daemon may have them, also after the connection ended. */
-    unanswered: {session: string; n: number; text: Text}[]
+    /**
+     * Oldest first: edits sent in the latest `open` and not answered, then the runs of `teamtypev save` since that did not succeed.
+     * TeamTypeV may have them, also after the connection or the run ended. With a run among them, only TeamTypeV may write the file,
+     * and nothing is taken from it, or text could be there twice.
+     */
+    unanswered: Sent<Text>[]
+    /** Whether the disk has `unanswered` and more, for an Obsidian started later: see `keep`. */
+    isKept: boolean
     /** `base` before changes from the disk came into it, which `unanswered` do not have. */
     baseBeforeDisk: Text | null
     /** Latest texts: what Obsidian writes was made from one of them. */
@@ -61,6 +68,8 @@ interface Doc {
     opening: Promise<void> | null
     /** While `teamtypev save` runs for it. It settles `unanswered`, so nothing else may meanwhile: `live` stays null. */
     saving: Promise<boolean> | null
+    /** When to save again what could not be saved. */
+    retryAt: number
     /** Edits refused in a row. */
     n_refused: number
 }
@@ -82,6 +91,9 @@ export interface Host {
 }
 
 const RETRY_MS = 3000
+const SAVE_RETRY_MS = 30000
+/** So often, text that changed is saved at once although that failed before; then only each `Doc.retryAt`. */
+const N_QUICK_RUNS = 20
 /** Far more than change within the 2 s after which Obsidian saves. */
 const N_RECENT_TEXTS = 200
 /** Attempts to write a file that other programs write too. */
@@ -134,9 +146,50 @@ export class Session {
 
     constructor(private host: Host) {}
 
+    /** Takes up the notes in `vault` that an earlier Obsidian could not save. Call it before any tab is shared. */
+    restore(vault: string) {
+        const directory = this.host.directory()
+        if (!directory) return
+        const {notes, unreadable} = readUnsaved(directory, vault)
+        if (unreadable.length) this.host.notice(`TeamTypeV cannot read text that it kept as it could not save it: ${unreadable.join(", ")}`)
+        for (const [path, {base, text, sent, runningSince}] of notes) {
+            let disk: Text | null
+            try {
+                disk = this.readText(path)
+                if (!disk) this.setAside(directory, path, text)
+            } catch (e) {
+                console.error("TeamTypeV tries again at the next start", e)
+                continue
+            }
+            if (!disk) continue
+            const doc = newDoc(path, toText(text), toText(base))
+            // Without this plugin, Obsidian wrote it, and a daemon takes it from there.
+            if (disk.eq(doc.text) && !doc.text.eq(doc.base)) {
+                forgetUnsaved(directory, path)
+                continue
+            }
+            doc.unanswered = sent.map((edit) => ({...edit, text: toText(edit.text)}))
+            doc.isKept = true
+            // Obsidian may have ended before its `teamtypev save`.
+            const left_ms = runningSince === null ? 0 : Math.min(SAVE_TIMEOUT_MS, runningSince + SAVE_TIMEOUT_MS - Date.now())
+            if (left_ms > 0) {
+                doc.saving = new Promise<boolean>((r) => window.setTimeout(() => r(false), left_ms)).finally(() => (doc.saving = null))
+            }
+            this.docs.set(path, doc)
+        }
+    }
+
+    /** The note at `path` is gone, and `text` of it was never saved. */
+    private setAside(directory: string, path: string, text: string) {
+        this.host.notice(`TeamTypeV could not save ${path} before, and now it is gone. Its text is in ${setAside(directory, path, text)}`)
+    }
+
     /** Keeps connecting until `stop`. */
     async run() {
+        // Obsidian takes their text for saved.
+        for (const doc of this.docs.values()) if (doc.isKept) this.saveLeft(doc)
         while (!this.stopped) {
+            for (const doc of this.docs.values()) if (Date.now() >= doc.retryAt) this.saveLeft(doc, true)
             if (!this.rpc) await this.connect()
             await new Promise((r) => window.setTimeout(r, RETRY_MS))
         }
@@ -255,7 +308,9 @@ export class Session {
         const [saved, older] = [toText(disk), (this.closed.get(path)?.texts ?? []).map(toText)]
         // Another tab may have brought the editor text that it saved since this one read the file.
         const text = mergeInto(saved, [toText(onDisk), ...older], view.state.doc).apply(saved)
-        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, diskBases: null, recent: [text], n_own: 1, written: older, read: [], unanswered: [], baseBeforeDisk: null, live: null, opening: null, saving: null, n_refused: 0}
+        const fresh = newDoc(path, text, saved)
+        fresh.views.add(view)
+        fresh.written = older
         this.docs.set(path, fresh)
         this.byView.set(view, fresh)
         this.showText(fresh)
@@ -275,7 +330,8 @@ export class Session {
             // `teamtypev save` knows which of our edits an ended daemon wrote there; comparing texts can only guess.
             else if (!lost?.isStuck && (await this.saveOffline(doc, () => this.takeDisk(doc)))) return
         }
-        if (this.docs.get(path) === doc) this.takeDisk(doc)
+        // While a daemon hangs, nobody can tell which of our edits it wrote there.
+        if (this.docs.get(path) === doc && (doc.live || !doc.unanswered.length)) this.takeDisk(doc)
     }
 
     /**
@@ -341,12 +397,40 @@ export class Session {
         this.host.released(view, doc.path, this.savedText(doc))
         if (doc.views.size) return
         // A file that was deleted must not come back.
-        if ((doc.text.eq(doc.base) && !doc.unanswered.length) || !existsSync(doc.path)) return this.drop(doc)
-        // The daemon may not have what was typed last, and if it ends now, nobody else would send it.
+        const isDeleted = !existsSync(doc.path)
+        if (isDeleted) this.forget(doc)
+        if (isDeleted || (doc.text.eq(doc.base) && !doc.unanswered.length)) return this.drop(doc)
+        this.saveLeft(doc)
+    }
+
+    /** TeamTypeV may not have what was typed last in `doc`, and if the daemon ends now, nobody else would send it. */
+    private saveLeft(doc: Doc, isRetry = false) {
+        doc.retryAt = Infinity
+        const directory = this.host.directory()
+        if (directory && doc.isKept && !doc.views.size && !existsSync(doc.path)) {
+            try {
+                this.setAside(directory, doc.path, doc.text.toString())
+                doc.isKept = false
+                this.drop(doc)
+            } catch {
+                this.retryLater(doc)
+            }
+            return
+        }
+        // The daemon refused it before.
+        if (this.rpc && !doc.live && !doc.opening) void this.start(doc, this.rpc)
         void this.save(doc).then(
             () => !doc.views.size && this.docs.get(doc.path) === doc && this.drop(doc),
-            (e) => this.host.notice(`TeamTypeV has not saved ${doc.path} yet: ${e.message}. It goes on trying while Obsidian runs.`),
+            (e) => {
+                this.retryLater(doc)
+                if (!isRetry) this.host.notice(`TeamTypeV has not saved ${doc.path} yet: ${e.message}. It goes on trying while Obsidian runs.`)
+            },
         )
+    }
+
+    /** Ever more rarely: each run of `teamtypev save` needs the texts of all that failed. */
+    private retryLater(doc: Doc) {
+        doc.retryAt = Date.now() + SAVE_RETRY_MS * Math.max(1, countRuns(doc))
     }
 
     /** What the daemon has or, over the same connection, gets before anything sent later. */
@@ -370,6 +454,8 @@ export class Session {
         }
         const rpc = doc.live?.rpc
         doc.live = null
+        // Obsidian writes the text of its editors now.
+        if (doc.views.size && !this.stopped) this.forget(doc)
         if (rpc) void this.enqueue(doc.path, () => rpc.request("close", {uri: doc.uri}).catch(() => {}))
     }
 
@@ -385,17 +471,22 @@ export class Session {
     }
 
     /**
-     * Makes `base` the text after the last edit that the daemon has. It takes no more edits of that session from an older connection.
-     * A daemon that does not know the session, as it started anew, answers null: `base` stays, and edits may be there twice.
+     * Makes `base` the text after the last edit that the daemon has. It takes no more edits of these sessions from elsewhere.
+     * A daemon that does not know a session answers null: then it has none of its edits, or started anew without `save`, and edits may be there twice.
      */
     private async settleUnanswered(doc: Doc, rpc: Rpc) {
         while (doc.saving) await doc.saving
         if (!rpc.namesEdits || !doc.unanswered.length) return
         try {
-            const {n} = await rpc.request("applied", {uri: doc.uri, session: doc.unanswered[0].session})
-            const text = doc.unanswered.find((edit) => edit.n === n)?.text
-            if (text) doc.base = this.withDisk(doc, text)
+            let base = doc.base
+            for (const session of new Set(doc.unanswered.map((edit) => edit.session))) {
+                const {n} = await rpc.request("applied", {uri: doc.uri, session})
+                const last = n === null ? undefined : doc.unanswered.findLast((edit) => edit.session === session && edit.n <= n)
+                if (last) base = this.withDisk(doc, last.text)
+            }
+            doc.base = base
             doc.unanswered = []
+            doc.baseBeforeDisk = null
         } catch {
             // The connection ended, so the next one asks again; or it was refused, and a text twice is better than none.
         }
@@ -410,29 +501,65 @@ export class Session {
     private async open(doc: Doc, rpc: Rpc) {
         const live: Live = {rpc, session: crypto.randomUUID(), sent: 0, received: 0, held: []}
         doc.live = live
-        doc.unanswered = []
         doc.baseBeforeDisk = doc.diskBases = null
+        if (doc.isKept) {
+            // `open` makes the daemon forget what was asked about.
+            doc.unanswered = toEdits(doc.base, diffTexts(doc.base, doc.text)).map(({after}, i) => ({session: live.session, n: i + 1, text: after}))
+            // Older text must not stay there: the daemon would get it again.
+            if (!this.keep(doc, null)) this.forget(doc)
+        }
+        doc.unanswered = []
         const opened = rpc.request("open", {uri: doc.uri, content: wellFormed(doc.base.toString()), daemonWrites: true, ...(rpc.namesEdits && {session: live.session})})
         this.sendChanges(doc, doc.base, diffTexts(doc.base, doc.text))
         try {
             await opened
+            // Else Obsidian would write over the file once no tab shares it.
+            this.refused.delete(doc.path)
+            if (doc.live === live) this.forgetAnswered(doc)
         } catch (e) {
             if (!(e instanceof Refused) || doc.live !== live) return
             this.refuse(doc.path, e)
             doc.live = null
-            this.drop(doc)
+            // Without a tab, nobody else has the text.
+            if (doc.isKept && !doc.views.size) this.retryLater(doc)
+            else this.drop(doc)
         }
     }
 
     /** An ignored file is silently left to Obsidian; Git holds files back only for a moment. */
     private refuse(path: string, e: Refused) {
+        const isKnown = this.refused.has(path)
         this.refused.add(path)
         if (GIT_RUNNING.test(e.message)) {
             window.setTimeout(() => {
                 this.refused.delete(path)
                 this.host.syncTabs()
             }, RETRY_MS)
-        } else if (!IGNORED.test(e.message)) this.host.notice(`TeamTypeV cannot share ${path}: ${e.message}`)
+        } else if (!isKnown && !IGNORED.test(e.message)) this.host.notice(`TeamTypeV cannot share ${path}: ${e.message}`)
+    }
+
+    /** Writes what an Obsidian started later needs to save `doc`, all its unanswered texts included. False if the disk does not take it. */
+    private keep(doc: Doc, runningSince: number | null): boolean {
+        const directory = this.host.directory()
+        if (!directory) return false
+        try {
+            keepUnsaved(directory, doc.path, {base: doc.base.toString(), text: doc.text.toString(), sent: doc.unanswered.map((edit) => ({...edit, text: edit.text.toString()})), runningSince})
+            return (doc.isKept = true)
+        } catch (e) {
+            console.error("TeamTypeV could not keep unsaved text", e)
+            return false
+        }
+    }
+
+    private forget(doc: Doc) {
+        const directory = doc.isKept && this.host.directory()
+        if (directory) forgetUnsaved(directory, doc.path)
+        doc.isKept = false
+    }
+
+    /** The daemon has all of `unanswered` now. */
+    private forgetAnswered(doc: Doc) {
+        if (doc.isKept && !doc.unanswered.length) this.forget(doc)
     }
 
     private enqueue<T>(path: string, work: () => Promise<T>): Promise<T> {
@@ -503,6 +630,7 @@ export class Session {
         doc.n_refused = 0
         // Answers come in order; those before a remote edit are settled already.
         if (doc.unanswered[0]?.n === n) doc.base = doc.unanswered.shift()!.text
+        this.forgetAnswered(doc)
     }
 
     /** After a refused edit the daemon has forgotten the file for this editor: open it again. */
@@ -552,6 +680,7 @@ export class Session {
         // The daemon had handled every sent edit when it made this one.
         doc.base = doc.text
         doc.unanswered = []
+        this.forgetAnswered(doc)
         this.showText(doc, changes)
     }
 
@@ -626,7 +755,7 @@ export class Session {
         return saving
     }
 
-    /** The daemon writes the file, or `teamtypev save` without one. Only if neither can does Obsidian: a daemon then takes what is on the disk. */
+    /** The daemon writes the file, or `teamtypev save` without one. Only if that command is unavailable does Obsidian: a daemon then takes what is on the disk. */
     private async saveNow(doc: Doc) {
         for (let attempt = 0; attempt < 3; attempt++) {
             const lost = await this.connect()
@@ -643,6 +772,7 @@ export class Session {
             }
             if (lost.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
             if ((await this.saveOffline(doc, () => this.writeDisk(doc))) || this.docs.get(doc.path) !== doc) return
+            if (!this.rpc && hasRun(doc)) throw new Error("`teamtypev save` failed. The plugin keeps the text and saves it later")
         }
         throw new Error("the connection to TeamTypeV keeps ending")
     }
@@ -661,44 +791,72 @@ export class Session {
             doc.base = doc.disk = text
             doc.unanswered = []
             doc.baseBeforeDisk = doc.diskBases = null
+            this.forget(doc)
             return true
         }
         return false
     }
 
     /**
-     * Without a connection: brings file and editors together by `teamtypev save`, or if that fails, by `orElse`.
+     * Without a connection: brings file and editors together by `teamtypev save`, or if that command never ran for the text, by `orElse`.
      * False if neither worked, or there is a connection now. One at a time, as both would bring the same text to the daemon.
      */
     private async saveOffline(doc: Doc, orElse: () => boolean): Promise<boolean> {
         while (doc.saving) await doc.saving
         if (this.rpc || this.docs.get(doc.path) !== doc) return false
         if (doc.text.eq(doc.base) && !doc.unanswered.length && this.readText(doc.path)?.eq(doc.text)) return true
+        if (countRuns(doc) >= N_QUICK_RUNS && Date.now() < doc.retryAt && doc.retryAt < Infinity) {
+            this.keep(doc, null)
+            return false
+        }
         doc.saving = this.runSave(doc)
-            .then((isDone) => isDone || (!this.rpc && this.docs.get(doc.path) === doc && orElse()))
+            // A file that was deleted has none of our text, so a new one cannot have it twice.
+            .then((isDone) => isDone || (!this.rpc && this.docs.get(doc.path) === doc && (!hasRun(doc) || !existsSync(doc.path)) && orElse()))
             .finally(() => (doc.saving = null))
         return doc.saving
     }
 
+    /**
+     * One run of `teamtypev save`. However often it fails or is killed, and Obsidian too, each typed character is in the file once in the end:
+     * see "`teamtypev save`" in TeamTypeV's `docs/editor-session.md`.
+     */
     private async runSave(doc: Doc): Promise<boolean> {
         const directory = this.host.directory()
         // A file that was deleted is for the caller to decide about.
         if (!directory || !existsSync(doc.path)) return false
-        const {unanswered} = doc
-        const text = wellFormed(doc.text.toString())
-        const isDone = await saveWithoutDaemon(this.host.command(), directory, doc.path, {
-            base: wellFormed(doc.base.toString()),
-            text,
-            ...(unanswered.length && {session: unanswered[0].session, sent: Object.fromEntries(unanswered.map((edit) => [edit.n, wellFormed(this.withDisk(doc, edit.text).toString())]))}),
-        })
-        const merged = isDone && this.readText(doc.path)
-        if (!merged) return false
-        if (this.docs.get(doc.path) !== doc) return true
-        doc.base = doc.disk = merged
+        const sent = doc.unanswered.map((edit) => (edit.isRun ? edit : {...edit, text: this.withDisk(doc, edit.text)}))
+        const run = {session: crypto.randomUUID(), n: 1, text: toText(wellFormed(doc.text.toString())), isRun: true}
+        doc.unanswered = [...sent, run]
+        doc.baseBeforeDisk = null
+        // Without that, text could be there twice if Obsidian ended too.
+        const isKept = this.keep(doc, Date.now())
+        const outcome = !isKept
+            ? "unavailable"
+            : await saveWithoutDaemon(this.host.command(), directory, doc.path, {
+                  base: wellFormed(doc.base.toString()),
+                  text: run.text.toString(),
+                  session: run.session,
+                  sent: sent.map(({session, n, text}) => ({session, n, text: wellFormed(text.toString())})),
+              })
+        // Whoever has the note now goes on from what was kept.
+        if (this.docs.get(doc.path) !== doc) return outcome === "saved"
+        if (outcome !== "saved") {
+            if (outcome === "unavailable") doc.unanswered = sent
+            if (outcome === "failed") this.retryLater(doc)
+            if (hasRun(doc)) this.keep(doc, null)
+            else this.forget(doc)
+            return false
+        }
+        doc.base = run.text
         doc.unanswered = []
-        doc.baseBeforeDisk = doc.diskBases = null
+        doc.diskBases = null
+        doc.retryAt = Infinity
+        this.forget(doc)
+        const merged = this.readText(doc.path)
+        if (!merged) return false
+        doc.base = doc.disk = merged
         // What was typed meanwhile stays.
-        const changes = mergeInto(doc.text, [toText(text)], merged, DELETION_BY_DAEMON)
+        const changes = mergeInto(doc.text, [run.text], merged, DELETION_BY_DAEMON)
         if (!changes.empty) {
             this.setText(doc, changes.apply(doc.text), "remote")
             this.showText(doc, changes)
@@ -823,5 +981,12 @@ export class Session {
     }
 }
 
+/** The editors of a file show `text`; `saved` is on the disk, and TeamTypeV has it. */
+function newDoc(path: string, text: Text, saved: Text): Doc {
+    return {path, uri: pathToFileURL(path).toString(), views: new Set(), text, base: saved, disk: saved, diskBases: null, recent: [text], n_own: 1, written: [], read: [], unanswered: [], isKept: false, baseBeforeDisk: null, live: null, opening: null, saving: null, retryAt: Infinity, n_refused: 0}
+}
+
+const countRuns = (doc: Doc) => doc.unanswered.filter((edit) => edit.isRun).length
+const hasRun = (doc: Doc) => countRuns(doc) > 0
 const isIn = (texts: Text[], text: Text) => texts.some((t) => t.eq(text))
 const isWithin = (path: string, dir: string) => path === dir || path.startsWith(`${dir}/`)

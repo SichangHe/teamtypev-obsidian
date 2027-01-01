@@ -33,6 +33,8 @@ testing
 - many runs at once failed with "os error 24" (too many open files), also those of others on the same computer
   - each `teamtypev` and Obsidian watches files, and Linux often allows only 128 inotify instances per user (`fs.inotify.max_user_instances`)
   - at most 8 pairs of Obsidian at once worked (`E2E_JOBS`); do not count runs with this error
+- saving without a daemon failed for ever in a folder that was never shared: `teamtypev save` ends with 1 there, as after a real failure
+  - only `offline` and `unusable` showed it: run all scenarios, not just those for the command you change
 
 releasing
 - `releases.yml` fails until `mac-setup/setup.sh` names the newest plugin and `mac-…` release: update it with each release

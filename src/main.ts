@@ -128,6 +128,7 @@ export default class TeamTypeVPlugin extends Plugin {
             status: (m) => status.setText(`TeamTypeV: ${m}`),
         })
         this.session = session
+        session.restore(root)
         this.register(hookAdapter(adapter, session, (p) => path.join(root, p), () => this.saving, (this.app as any).internalPlugins?.getPluginById?.("file-recovery")?.instance))
         const sync = () => this.syncTabs(session, root)
         this.register(this.hookTabs(session, sync))

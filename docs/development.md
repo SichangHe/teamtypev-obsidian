@@ -20,11 +20,11 @@ end-to-end tests: real `teamtypev` and real Obsidian, on Linux or Mac
 - scenarios: `test/e2e/scenarios.cjs`
 - `chaos` acts at random: `SEED=<n>` repeats the choices, not the timing; the workflow has an input for it
 - a new `Date.now` in `test/text.test.ts` lets an hour pass at each look, so merging that depends on time fails on any computer
-- `quitting` and `returning` skip themselves if `teamtypev` has no `save`; for a `teamtypev` that is not released, build it from TeamTypeV's `main` (`cargo build --release --bin teamtypev`)
+- `quitting`, `returning` and those named `failedSaves…` skip themselves if `teamtypev` has no `save`; for a `teamtypev` that is not released, build it from TeamTypeV's `main` (`cargo build --release --bin teamtypev`)
 - GitHub runs them on each push, on Linux and on Intel and Apple Macs: `.github/workflows/test.yml`
 
 release
-- **not now**: `main` uses `teamtypev save`, whose input will change so that a save that failed halfway can be repeated; until the plugin follows that, text could be there twice
+- **not now**: `main` uses `teamtypev save`, which no nightly has yet, so the plugin is untested with it on Macs
 - set the same version in `manifest.json` and `package.json`
 - `npm run package` writes `dist/teamtypev-obsidian.zip`
 - attach it, `main.js`, `manifest.json` and `styles.css` to a GitHub release whose tag is that version
@@ -34,6 +34,7 @@ code: `src/`
 - `session.ts`: shared text of each open note
 - `adapter.ts`: Obsidian's reads and writes of shared notes
 - `text.ts`: positions, differences and merging
+- `unsaved.ts`: text on the disk that `teamtypev save` could not save yet
 - `cursors.ts`: others' cursors
 - `rpc.ts`: connection to `teamtypev client`
 - why it is built this way: [design.md](design.md)

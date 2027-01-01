@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: UPL-1.0
 
 import {ChildProcess, spawn} from "child_process"
+import {existsSync} from "fs"
+import * as path from "path"
 
 /** The daemon answered with an error. */
 export class Refused extends Error {}
@@ -21,29 +23,34 @@ type Pending = {resolve: (result: any) => void; reject: (e: Error) => void}
 
 const ANSWER_TIMEOUT_MS = 15000
 /** Only for a program that hangs: Obsidian waits for this before it quits. */
-const SAVE_TIMEOUT_MS = 30000
+export const SAVE_TIMEOUT_MS = 30000
+/** How a `teamtypev` ends that does not know the command. */
+const USAGE_ERROR = 2
+/** Inside the shared folder, all that TeamTypeV has of the notes. Made when the folder is first shared. */
+const STORE = ".teamtypev/doc/store"
 
-/** What `teamtypev save` gets; see its `--help`. `sent`: the text after each edit of `session` without an answer. */
-export interface Unsaved {
+/** What `teamtypev save` gets; see its `--help`. */
+interface SaveInput {
     base: string
     text: string
-    session?: string
-    sent?: Record<number, string>
+    session: string
+    sent: {session: string; n: number; text: string}[]
 }
 
 /**
  * Has `teamtypev save` merge a text into `file` and its history, without a daemon or through one that just started.
- * False if it could not, as the command is missing before TeamTypeV of January 2027.
+ * `failed`: it may have the text or not. `unavailable`: it surely does not, as before TeamTypeV of January 2027, or in a folder that was never shared.
  * Loads the history of the folder, as the start of a daemon does; ends by itself after at most 25 s.
  */
-export function saveWithoutDaemon(cmd: string, cwd: string, file: string, unsaved: Unsaved): Promise<boolean> {
+export function saveWithoutDaemon(cmd: string, cwd: string, file: string, input: SaveInput): Promise<"saved" | "failed" | "unavailable"> {
     return new Promise((resolve) => {
         const proc = spawn(cmd, ["save", file], {cwd, stdio: ["pipe", "ignore", "ignore"], timeout: SAVE_TIMEOUT_MS, killSignal: "SIGKILL"})
-        proc.on("error", () => resolve(false))
-        proc.on("close", (code) => resolve(code === 0))
+        // Any other error comes before the end of the program, which is what counts.
+        proc.on("error", () => proc.pid === undefined && resolve("unavailable"))
+        proc.on("close", (code) => resolve(code === 0 ? "saved" : code === USAGE_ERROR || !existsSync(path.join(cwd, STORE)) ? "unavailable" : "failed"))
         // It may end before it read all.
         proc.stdin.on("error", () => {})
-        proc.stdin.end(framed(unsaved))
+        proc.stdin.end(framed(input))
     })
 }
 

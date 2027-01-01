@@ -60,7 +60,16 @@ Obsidian's file operations (`src/adapter.ts`)
 without a daemon
 - tabs in a folder with `.teamtypev` are managed the same way, so reconnecting needs no special case
 - if `teamtypev client` cannot run, or ends before its first answer (no daemon, or one too old), `teamtypev save FILE` saves an open note (`Session.saveOffline`)
-  - it gets `base`, the text, and the session and numbers of unanswered edits, and merges them into the daemon's own saved history; so nothing is guessed, and a daemon that starts later takes nothing twice
+  - it gets `base`, the text, a new name for this run, and the names of all edits and runs that TeamTypeV may have or not (`Doc.unanswered`), and merges them into the daemon's own saved history; so nothing is guessed, and a daemon that starts later takes nothing twice
+  - the rule, which TeamTypeV sets: "`teamtypev save`" in its `docs/editor-session.md`
+  - a run that failed or was killed may have stored the text. So until one succeeds, or a daemon told what it has: `base` stays, Obsidian does not write the file, and changes on the disk do not go into the editors
+  - before each run, the plugin keeps `base`, the text and the names in `.teamtypev/obsidian/` (`src/unsaved.ts`), and removes them after a success. An Obsidian that starts later takes up such notes, also those without a tab (`Session.restore`)
+    - it first waits until a run that may have outlived Obsidian must have ended: 30 s after its start
+    - if the file already has the text, Obsidian wrote it without the plugin, and what was kept is dropped
+    - also rewritten before an `open` that sends such text to a daemon, and removed once all is answered
+    - if it cannot be kept, as on a full disk, `save` does not run
+  - each run needs the texts of all failed ones, so after 20 of them it runs only each 10 min and then ever more rarely (`Doc.retryAt`); the text is kept each time
+  - a daemon can refuse such a note, as while Git runs: without a tab it is tried again, as nobody else has the text
   - also when the file changed on disk: the same command merges that
   - the file then has the common text: it becomes `base`, and what it has beyond the text sent goes into the editors
   - a new connection waits until it ended (`Doc.saving`): both settle the same unanswered edits
@@ -71,7 +80,7 @@ without a daemon
 - Obsidian waits for the saves of its open tabs when it quits, without a limit; the plugin adds those of closed ones (`Session.saved`)
 - notes without a tab are still written to the disk directly: they have no unanswered edits, and a program can change hundreds at once, each of which would load the history
 
-without `teamtypev save` (before January 2027), or if it fails
+without `teamtypev save` (before January 2027), or in a folder that was never shared, so that TeamTypeV has no text yet
 - Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk. It can insert an unanswered edit twice
 - once every user has the command, all below can go
 - other programs can change the file then: `mergeDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one

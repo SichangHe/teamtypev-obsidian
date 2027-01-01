@@ -23,6 +23,62 @@ async function begin(w, files, who = ["a"], command = undefined) {
     return {daemons, a, b}
 }
 
+/**
+ * `teamtypev save` fails or is killed in each way, before, while or after it stores the text, and is run again with a newer text, while another
+ * program writes the file too. Then `end` lets the text be saved; each word must be there once, on both sides.
+ * Before it, the daemon was killed while it had an edit whose answer never came.
+ */
+async function failing(w, end) {
+    if (!hasSave) return console.log("note: skipped, this teamtypev has no `save`")
+    const how = path.join(w.work, "how")
+    const save = (code) => fs.writeFileSync(how, code)
+    const good = 'exec "$teamtypev" "$@"'
+    save(good)
+    const command = w.withSave(`. '${how}'`)
+    const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], command)
+    const session = "app.plugins.plugins.teamtypev.session"
+    await a.open(NOTE)
+    await a.shared(NOTE)
+    await a.cursorTo(0)
+    await a.eval(`${session}.rpc.proc.stdout.removeAllListeners("data").resume()&&1`)
+    let text = `未答；${START}`
+    await a.type("未答；")
+    await w.until("the daemon has it", () => w.read("b", NOTE) === text)
+    w.stop(daemons.a, "SIGKILL")
+    let own = "未答；"
+    const ways = {
+        stored: '"$teamtypev" "$@"; kill -9 $$',
+        "stored, not written": `chmod 555 '${w.dir.a}'; "$teamtypev" "$@"; code=$?; chmod 755 '${w.dir.a}'; exit $code`,
+        "never started": "kill -9 $$",
+        "cut off": '"$teamtypev" "$@" & sleep 0.1; kill -9 $!; exit 1',
+    }
+    const failed = (what) => w.until(what, () => a.eval(`(()=>{const [d]=${session}.docs.values();const last=d.unanswered.at(-1);return !d.saving&&!!last?.isRun&&last.text.eq(d.text)})()`))
+    for (const [way, code] of Object.entries(ways)) {
+        save(code)
+        await a.type(`${way}；`)
+        own += `${way}；`
+        await failed(way)
+    }
+    // Back to the text before the last failure.
+    await a.type("误")
+    await failed("one more")
+    await a.eval(`(()=>{const e=app.workspace.activeEditor.editor;const n=${own.length};e.replaceRange("",e.offsetToPos(n),e.offsetToPos(n+1))})()`)
+    await failed("taken back")
+    fs.appendFileSync(path.join(w.dir.a, NOTE), "丙；\n")
+    await w.change(NOTE, (t) => `${t}乙；\n`)
+    const isWhole = (t) => t.startsWith(`${own}${START}`) && count(t, "乙；\n") === 1 && count(t, "丙；\n") === 1 && t.length === own.length + START.length + 6
+    await end({a, daemons, save, good, command, hasOwn: () => w.read("a", NOTE) === `${own}${START}丙；\n`})
+    daemons.a ??= w.daemon("a")
+    await w.same("each word once", NOTE, isWhole, 60000)
+    await w.sleep(1500)
+    assert.ok(isWhole(w.read("a", NOTE)), w.read("a", NOTE))
+    assert.ok(!fs.readdirSync(path.join(w.dir.a, ".teamtypev/obsidian")).length, "nothing is kept any more")
+}
+
+/** Has the plugin retry now instead of in some minutes, once no save runs that would put it off again. */
+const retryNow = (w, a) => w.until("retry", () => a.eval(`(()=>{const s=app.plugins.plugins.teamtypev.session;const docs=[...s.docs.values()];
+    if(s.saves.size||docs.some((d)=>d.saving))return false;for(const d of docs)d.retryAt=0;return true})()`))
+
 module.exports = {
     /** One person in Obsidian, the other changing the file on disk. */
     async typing(w) {
@@ -684,6 +740,98 @@ module.exports = {
         const text = `未答；其后；又后；${START}乙；\n`
         await w.same("each word once", NOTE, (t) => t === text)
         await w.until("editor too", async () => (await a.text()) === text)
+    },
+    /** After failures, a later run succeeds, though nobody types. */
+    async failedSaves(w) {
+        await failing(w, async ({a, daemons, save, good, hasOwn}) => {
+            daemons.a = null
+            save(good)
+            await retryNow(w, a)
+            await w.until("saved", hasOwn)
+            await w.until("editor too", async () => (await a.text()).endsWith("丙；\n"))
+        })
+    },
+    /** After failures, a daemon starts. */
+    async failedSavesDaemon(w) {
+        await failing(w, async ({daemons}) => {
+            daemons.a = w.daemon("a")
+        })
+    },
+    /** After failures, the tab closes and a daemon starts, which first refuses the note, as it does while Git runs. */
+    async failedSavesRefused(w) {
+        await failing(w, async ({a, daemons}) => {
+            await a.eval(`(()=>{const s=app.plugins.plugins.teamtypev.session;const {open}=s;s.open=(doc,rpc)=>{delete s.open;const {request}=rpc;
+                rpc.request=(method,params)=>{if(method!=="open")return request.call(rpc,method,params);delete rpc.request;return request.call(rpc,method,{...params,uri:"file:///elsewhere.md"})};
+                return open.call(s,doc,rpc)};app.workspace.activeLeaf.detach()})()`)
+            daemons.a = w.daemon("a")
+            await w.until("refused", () => a.eval("!!app.plugins.plugins.teamtypev.session.refused.size"))
+            await retryNow(w, a)
+        })
+    },
+    /** After failures, the tab closes and the note is deleted outside Obsidian: its text goes into a file of its own, not into a new note of that name. */
+    async failedSavesGone(w) {
+        if (!hasSave) return console.log("note: skipped, this teamtypev has no `save`")
+        const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], w.withSave("kill -9 $$"))
+        const session = "app.plugins.plugins.teamtypev.session"
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        w.stop(daemons.a, "SIGKILL")
+        await w.until("noticed", async () => !(await a.status()).includes("connected"))
+        await a.cursorTo(0)
+        await a.type("未存；")
+        await w.until("failed", () => a.eval(`[...${session}.docs.values()].some((d)=>!d.saving&&d.unanswered.length)`))
+        await a.eval("app.workspace.activeLeaf.detach()")
+        await w.until("told", async () => (await a.allNotices()).includes("has not saved"))
+        fs.rmSync(path.join(w.dir.a, NOTE))
+        await retryNow(w, a)
+        await w.until("given up", () => a.eval(`!${session}.docs.size`))
+        const kept = path.join(w.dir.a, ".teamtypev/obsidian")
+        assert.deepEqual(fs.readdirSync(kept).map((name) => fs.readFileSync(path.join(kept, name), "utf8")), [`未存；${START}`])
+        assert.ok(!w.exists("a", NOTE))
+    },
+    /** Obsidian quits while saving fails; the next one saves the note, without a daemon and without opening it. */
+    async failedSavesQuit(w) {
+        await failing(w, async ({a, daemons, save, good, command, hasOwn}) => {
+            daemons.a = null
+            await a.quit()
+            save(good)
+            const kept = path.join(w.dir.a, ".teamtypev/obsidian")
+            const others = [path.join(kept, "damaged.json"), path.join(kept, "gone.json")]
+            fs.writeFileSync(others[0], "{")
+            fs.writeFileSync(others[1], JSON.stringify({note: "没了.md", base: "", text: "没了的字", sent: [], runningSince: null}))
+            await w.obsidian("a", command)
+            await w.until("saved", hasOwn)
+            const aside = path.join(kept, fs.readdirSync(kept).find((name) => name.startsWith("没了 ")))
+            assert.equal(fs.readFileSync(aside, "utf8"), "没了的字")
+            assert.ok(!w.exists("a", "没了.md"))
+            for (const file of [...others, aside]) fs.rmSync(file)
+        })
+    },
+    /** As `failedSavesQuit`, but a daemon starts before Obsidian, and the note is open. */
+    async failedSavesQuitDaemon(w) {
+        await failing(w, async ({a, daemons, command}) => {
+            await a.quit()
+            daemons.a = w.daemon("a")
+            const again = await w.obsidian("a", command)
+            await again.open(NOTE)
+            await again.connected()
+        })
+    },
+    /** Obsidian is killed during a save, which goes on for a moment; the next Obsidian saves the note. */
+    async failedSavesKilled(w) {
+        await failing(w, async ({a, daemons, save, good, command, hasOwn}) => {
+            daemons.a = null
+            const started = path.join(w.work, "started")
+            save(`touch '${started}'; sleep 3; ${good}`)
+            await a.cursorTo(0)
+            await a.type("误")
+            await a.undo()
+            await w.until("a save runs", () => fs.existsSync(started))
+            w.stop(a.proc, "SIGKILL")
+            save(good)
+            await w.obsidian("a", command)
+            await w.until("saved", hasOwn, 60000)
+        })
     },
     /**
      * Kills teamtypev or its client again and again for 45 s while both type; no word may be lost.
