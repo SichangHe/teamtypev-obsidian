@@ -23,6 +23,7 @@ end-to-end tests: real `teamtypev` and real Obsidian, on Linux or Mac
 - GitHub runs them on each push, on Linux and on Intel and Apple Macs: `.github/workflows/test.yml`
 
 release
+- **not now**: `main` uses `teamtypev save`, whose input will change so that a save that failed halfway can be repeated; until the plugin follows that, text could be there twice
 - set the same version in `manifest.json` and `package.json`
 - `npm run package` writes `dist/teamtypev-obsidian.zip`
 - attach it, `main.js`, `manifest.json` and `styles.css` to a GitHub release whose tag is that version
