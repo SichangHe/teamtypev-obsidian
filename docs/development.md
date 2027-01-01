@@ -20,6 +20,7 @@ end-to-end tests: real `teamtypev` and real Obsidian, on Linux or Mac
 - scenarios: `test/e2e/scenarios.cjs`
 - `chaos` acts at random: `SEED=<n>` repeats the choices, not the timing; the workflow has an input for it
 - a new `Date.now` in `test/text.test.ts` lets an hour pass at each look, so merging that depends on time fails on any computer
+- `quitting` and `returning` skip themselves if `teamtypev` has no `save`; for a `teamtypev` that is not released, build it from TeamTypeV's `main` (`cargo build --release --bin teamtypev`)
 - GitHub runs them on each push, on Linux and on Intel and Apple Macs: `.github/workflows/test.yml`
 
 release

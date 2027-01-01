@@ -65,6 +65,8 @@ without a daemon
   - the file then has the common text: it becomes `base`, and what it has beyond the text sent goes into the editors
   - a new connection waits until it ended (`Doc.saving`): both settle the same unanswered edits
   - it loads the history at each save, as a daemon does when it starts
+  - known from a review, not reproduced: text it brings can disturb an input method that composes, as `mergeDisk` can; unloading the plugin while it runs lets Obsidian write the same text, which could then be there twice
+  - `save` and the direct write run one at a time per note, or both bring the daemon the same text
 - a note whose last tab closes stays shared until its edits are answered or saved: the daemon may hang and then be killed
 - Obsidian waits for the saves of its open tabs when it quits, without a limit; the plugin adds those of closed ones (`Session.saved`)
 - notes without a tab are still written to the disk directly: they have no unanswered edits, and a program can change hundreds at once, each of which would load the history
