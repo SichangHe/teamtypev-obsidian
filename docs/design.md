@@ -81,6 +81,7 @@ without a daemon
 - notes without a tab are still written to the disk directly: they have no unanswered edits, and a program can change hundreds at once, each of which would load the history
 
 without `teamtypev save` (before January 2027), or in a folder that was never shared, so that TeamTypeV has no text yet
+- never shared: `.teamtypev/doc/store` does not exist. TeamTypeV's agent confirmed that `save` looks for it before it stores anything, and that the exception stands in TeamTypeV's docs beside the rule
 - Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk. It can insert an unanswered edit twice
 - once every user has the command, all below can go
 - other programs can change the file then: `mergeDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one

@@ -33,8 +33,12 @@ testing
 - many runs at once failed with "os error 24" (too many open files), also those of others on the same computer
   - each `teamtypev` and Obsidian watches files, and Linux often allows only 128 inotify instances per user (`fs.inotify.max_user_instances`)
   - at most 8 pairs of Obsidian at once worked (`E2E_JOBS`); do not count runs with this error
+- `failedSaves` failed once: a save still running when the test moved `Doc.retryAt` to now ended later and put the retry off again
+  - use `retryNow`, which first waits until nothing is being saved
 - saving without a daemon failed for ever in a folder that was never shared: `teamtypev save` ends with 1 there, as after a real failure
   - only `offline` and `unusable` showed it: run all scenarios, not just those for the command you change
+- a note that a daemon refused once and took later stayed in `Session.refused`, so Obsidian wrote over another program's line; now a successful `open` removes it
+- a broken plugin that fails a test proves something only if the right plugin passes it: the first version of `failedSavesRefused` failed with both
 
 releasing
 - `releases.yml` fails until `mac-setup/setup.sh` names the newest plugin and `mac-…` release: update it with each release
