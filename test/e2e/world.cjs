@@ -4,7 +4,7 @@
 
 // Two real `teamtypev` daemons, sharer `a` and joiner `b`, and real Obsidians with this plugin on their folders.
 const assert = require("assert/strict")
-const {spawn} = require("child_process")
+const {spawn, spawnSync} = require("child_process")
 const fs = require("fs")
 const path = require("path")
 const {pathToFileURL} = require("url")
@@ -111,6 +111,14 @@ async function world(name) {
         },
         /** The other person changes a file in an editor of theirs, while anything else happens to it. */
         change: (file, change) => (w.other ??= otherEditor(run, dir.b))(file, change),
+        /** A `teamtypev` that runs the shell code `save` for that subcommand. */
+        withSave(save) {
+            const command = path.join(work, "teamtypev-other-save")
+            fs.writeFileSync(command, `#!/bin/sh\nteamtypev='${teamtypev}'\n[ "$1" = save ] && { ${save}; }\nexec "$teamtypev" "$@"\n`, {mode: 0o755})
+            return command
+        },
+        /** One from before it had `save`. */
+        withoutSave: () => w.withSave("exit 2"),
         /** The file on both sides, once they agree. */
         same: (what, file, test, ms) =>
             until(what, () => {
@@ -125,12 +133,12 @@ async function world(name) {
             daemons.b = w.daemon("b")
             return daemons
         },
-        async obsidian(who) {
+        async obsidian(who, command = teamtypev) {
             const plugin = path.join(dir[who], ".obsidian/plugins/teamtypev")
             fs.mkdirSync(plugin, {recursive: true})
             for (const f of ["main.js", "manifest.json", "styles.css"]) fs.copyFileSync(path.join(root, f), path.join(plugin, f))
             w.write(who, ".obsidian/community-plugins.json", '["teamtypev"]')
-            w.write(who, ".obsidian/plugins/teamtypev/data.json", JSON.stringify({command: teamtypev}))
+            w.write(who, ".obsidian/plugins/teamtypev/data.json", JSON.stringify({command}))
             const cfg = path.join(work, `cfg-${who}`)
             fs.mkdirSync(path.join(cfg, "obsidian"), {recursive: true})
             fs.writeFileSync(path.join(cfg, "obsidian/obsidian.json"), JSON.stringify({vaults: {v: {path: dir[who], ts: 1, open: true}}, updateDisabled: true}))
@@ -147,9 +155,9 @@ async function world(name) {
             const start = Date.now()
             await until("obsidian ready", () => c.eval(`${logNotices};!!app.plugins && !!app.workspace.layoutReady`), 90000)
             console.log(`note: Obsidian ready after ${Math.round((Date.now() - start) / 1000)} s`)
-            // Obsidian asks whether to trust a vault that comes with plugins.
+            // Obsidian asks whether to trust a vault that comes with plugins, the first time.
             if (w.openFirst) await c.eval(`app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath(${JSON.stringify(w.openFirst)})).then(()=>1)`)
-            await until("trust dialog", () => c.eval("(()=>{const b=[...document.querySelectorAll('.mod-trust-folder button')].find(b=>b.innerText.startsWith('Trust'));b?.click();return !!b})()"))
+            await until("trust dialog", () => c.eval("(()=>{const b=[...document.querySelectorAll('.mod-trust-folder button')].find(b=>b.innerText.startsWith('Trust'));b?.click();return !!b||!!app.plugins.plugins.teamtypev})()"))
             await until("plugin loaded", () => c.eval("!!app.plugins.plugins.teamtypev?.session"))
             // For the report of a failure.
             await c.eval(`(()=>{const log=window.__log=[];const note=(k,x)=>log.push(k+" "+x+" "+new Error().stack.split("\\n").slice(3,8).map(l=>l.trim()).join(" < "));
@@ -207,8 +215,14 @@ async function world(name) {
                 console.error(`-- ${who}:`, await Promise.race([o.eval(state), sleep(2000)]).catch((e) => e.message))
             }
         },
-        end: () => procs.forEach((p) => stop(p, "SIGKILL")),
+        end() {
+            procs.forEach((p) => stop(p, "SIGKILL"))
+            // A scenario may have failed while it was read-only.
+            fs.chmodSync(dir.a, 0o755)
+        },
     }
     return w
 }
-module.exports = {world}
+/** TeamTypeV has `save` since January 2027. */
+const hasSave = spawnSync(teamtypev, ["save", "--help"]).status === 0
+module.exports = {world, hasSave}

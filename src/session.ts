@@ -8,7 +8,7 @@ import {existsSync, readFileSync} from "fs"
 import {fileURLToPath, pathToFileURL} from "url"
 import type {Saving} from "./adapter"
 import {clearRemoteCursors, setRemoteCursor} from "./cursors"
-import {Lost, Refused, Rpc} from "./rpc"
+import {Lost, Refused, Rpc, saveWithoutDaemon} from "./rpc"
 import {deltas2specs, DELETION_BY_DAEMON, diffTexts, mergeInto, offset2pos, pos2offsetClamped, toEdits, toText, transactionChanges, wellFormed, Change, Delta, Range} from "./text"
 
 /** Marks transactions this plugin makes to bring an editor to the shared text. */
@@ -59,6 +59,8 @@ interface Doc {
     live: Live | null
     /** Until the daemon told which of `unanswered` it has; `live` is null meanwhile. */
     opening: Promise<void> | null
+    /** While `teamtypev save` runs for it. It settles `unanswered`, so nothing else may meanwhile: `live` stays null. */
+    saving: Promise<boolean> | null
     /** Edits refused in a row. */
     n_refused: number
 }
@@ -124,6 +126,8 @@ export class Session {
     private moving = new Set<string>()
     /** Of files not shared by a tab, the latest texts that Obsidian read or wrote, oldest first, and the last it wrote. */
     private closed = new Map<string, Closed>()
+    /** Saves that have not ended. */
+    private saves = new Set<Promise<void>>()
     private stopped = false
     /** When connecting last found no usable daemon. */
     private noDaemonAt = 0
@@ -251,7 +255,7 @@ export class Session {
         const [saved, older] = [toText(disk), (this.closed.get(path)?.texts ?? []).map(toText)]
         // Another tab may have brought the editor text that it saved since this one read the file.
         const text = mergeInto(saved, [toText(onDisk), ...older], view.state.doc).apply(saved)
-        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, diskBases: null, recent: [text], n_own: 1, written: older, read: [], unanswered: [], baseBeforeDisk: null, live: null, opening: null, n_refused: 0}
+        const fresh: Doc = {path, uri: pathToFileURL(path).toString(), views: new Set([view]), text, base: saved, disk: saved, diskBases: null, recent: [text], n_own: 1, written: older, read: [], unanswered: [], baseBeforeDisk: null, live: null, opening: null, saving: null, n_refused: 0}
         this.docs.set(path, fresh)
         this.byView.set(view, fresh)
         this.showText(fresh)
@@ -265,9 +269,13 @@ export class Session {
     async onDisk(path: string) {
         const doc = this.docs.get(path)
         if (!doc) return
-        if (!doc.live && !this.isDown() && !this.readText(path)?.eq(doc.disk) && !(await this.connect())) await doc.opening
-        const read = this.readText(path)
-        if (read && this.docs.get(path) === doc) this.mergeDisk(doc, read)
+        if (!doc.live && !this.readText(path)?.eq(doc.disk)) {
+            const lost = this.isDown() ? null : await this.connect()
+            if (this.rpc) await doc.opening
+            // `teamtypev save` knows which of our edits an ended daemon wrote there; comparing texts can only guess.
+            else if (!lost?.isStuck && (await this.saveOffline(doc, () => this.takeDisk(doc)))) return
+        }
+        if (this.docs.get(path) === doc) this.takeDisk(doc)
     }
 
     /**
@@ -276,6 +284,12 @@ export class Session {
      */
     private readText(path: string): Text | null {
         return existsSync(path) ? toText(readFileSync(path, "utf8").replace(/\r\n?/g, "\n")) : null
+    }
+
+    private takeDisk(doc: Doc): boolean {
+        const read = this.readText(doc.path)
+        if (read) this.mergeDisk(doc, read)
+        return true
     }
 
     /** Texts newer than `disk` that the daemon may write now; `recent` alone can be too short while many edits wait for answers. */
@@ -327,8 +341,8 @@ export class Session {
         this.host.released(view, doc.path, this.savedText(doc))
         if (doc.views.size) return
         // A file that was deleted must not come back.
-        if (doc.live || doc.text.eq(doc.base) || !existsSync(doc.path)) return this.drop(doc)
-        // The daemon does not have what was typed since the connection ended, and nobody else would send it.
+        if ((doc.text.eq(doc.base) && !doc.unanswered.length) || !existsSync(doc.path)) return this.drop(doc)
+        // The daemon may not have what was typed last, and if it ends now, nobody else would send it.
         void this.save(doc).then(
             () => !doc.views.size && this.docs.get(doc.path) === doc && this.drop(doc),
             (e) => this.host.notice(`TeamTypeV has not saved ${doc.path} yet: ${e.message}. It goes on trying while Obsidian runs.`),
@@ -362,9 +376,9 @@ export class Session {
     /** Opens the file, after finding out which unanswered edits the daemon has: sent again, those would be there twice. */
     private async start(doc: Doc, rpc: Rpc) {
         doc.live = null
-        if (rpc.namesEdits && doc.unanswered.length) {
-            doc.opening = this.settleUnanswered(doc, rpc).finally(() => (doc.opening = null))
-            await doc.opening
+        if (doc.saving || (rpc.namesEdits && doc.unanswered.length)) {
+            const opening = this.settleUnanswered(doc, rpc).finally(() => doc.opening === opening && (doc.opening = null))
+            await (doc.opening = opening)
             if (this.rpc !== rpc || this.docs.get(doc.path) !== doc) return
         }
         await this.open(doc, rpc)
@@ -375,14 +389,21 @@ export class Session {
      * A daemon that does not know the session, as it started anew, answers null: `base` stays, and edits may be there twice.
      */
     private async settleUnanswered(doc: Doc, rpc: Rpc) {
+        while (doc.saving) await doc.saving
+        if (!rpc.namesEdits || !doc.unanswered.length) return
         try {
             const {n} = await rpc.request("applied", {uri: doc.uri, session: doc.unanswered[0].session})
             const text = doc.unanswered.find((edit) => edit.n === n)?.text
-            if (text) doc.base = mergeInto(text, [doc.baseBeforeDisk ?? doc.base], doc.base).apply(text)
+            if (text) doc.base = this.withDisk(doc, text)
             doc.unanswered = []
         } catch {
             // The connection ended, so the next one asks again; or it was refused, and a text twice is better than none.
         }
+    }
+
+    /** An unanswered `text` as if the daemon had it, with what came into `base` from the disk. */
+    private withDisk(doc: Doc, text: Text): Text {
+        return doc.baseBeforeDisk ? mergeInto(text, [doc.baseBeforeDisk], doc.base).apply(text) : text
     }
 
     /** Opens the file from `doc.base`, then sends what the editor has beyond it. The daemon merges and answers with the rest. */
@@ -594,9 +615,20 @@ export class Session {
         this.sendChanges(doc, before, transactionChanges(before, changes, doc.text))
     }
 
-    /** The daemon writes the file. Only without a usable one does Obsidian: it takes what is on the disk. */
-    private async save(doc: Doc) {
-        for (let attempt = 0; attempt < 2; attempt++) {
+    /** Resolves once no save is running, whether they worked or not. */
+    async saved() {
+        while (this.saves.size) await Promise.allSettled(this.saves)
+    }
+
+    private save(doc: Doc): Promise<void> {
+        const saving = this.saveNow(doc).finally(() => this.saves.delete(saving))
+        this.saves.add(saving)
+        return saving
+    }
+
+    /** The daemon writes the file, or `teamtypev save` without one. Only if neither can does Obsidian: a daemon then takes what is on the disk. */
+    private async saveNow(doc: Doc) {
+        for (let attempt = 0; attempt < 3; attempt++) {
             const lost = await this.connect()
             if (!lost) {
                 await doc.opening
@@ -610,23 +642,68 @@ export class Session {
                 }
             }
             if (lost.isStuck) throw new Error(`TeamTypeV ${lost.message}`)
-            for (let n_writes = 0; n_writes < N_DISK_WRITES; n_writes++) {
-                if (doc.live) return
-                let text = doc.text
-                const isThere = this.host.changeDisk(doc.path, (old) => {
-                    if (old !== null) this.mergeDisk(doc, toText(old.replace(/\r\n?/g, "\n")))
-                    text = doc.text
-                    return text.toString()
-                })
-                // Else a daemon that started or ends wrote meanwhile: `base` must not have text that it never saw.
-                if (!isThere) continue
-                doc.base = doc.disk = text
-                doc.unanswered = []
-                doc.baseBeforeDisk = doc.diskBases = null
-                return
-            }
+            if ((await this.saveOffline(doc, () => this.writeDisk(doc))) || this.docs.get(doc.path) !== doc) return
         }
         throw new Error("the connection to TeamTypeV keeps ending")
+    }
+
+    /** False if other programs kept writing the file. */
+    private writeDisk(doc: Doc): boolean {
+        for (let n_writes = 0; n_writes < N_DISK_WRITES; n_writes++) {
+            let text = doc.text
+            const isThere = this.host.changeDisk(doc.path, (old) => {
+                if (old !== null) this.mergeDisk(doc, toText(old.replace(/\r\n?/g, "\n")))
+                text = doc.text
+                return text.toString()
+            })
+            // Else a daemon that started or ends wrote meanwhile: `base` must not have text that it never saw.
+            if (!isThere) continue
+            doc.base = doc.disk = text
+            doc.unanswered = []
+            doc.baseBeforeDisk = doc.diskBases = null
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Without a connection: brings file and editors together by `teamtypev save`, or if that fails, by `orElse`.
+     * False if neither worked, or there is a connection now. One at a time, as both would bring the same text to the daemon.
+     */
+    private async saveOffline(doc: Doc, orElse: () => boolean): Promise<boolean> {
+        while (doc.saving) await doc.saving
+        if (this.rpc || this.docs.get(doc.path) !== doc) return false
+        if (doc.text.eq(doc.base) && !doc.unanswered.length && this.readText(doc.path)?.eq(doc.text)) return true
+        doc.saving = this.runSave(doc)
+            .then((isDone) => isDone || (!this.rpc && this.docs.get(doc.path) === doc && orElse()))
+            .finally(() => (doc.saving = null))
+        return doc.saving
+    }
+
+    private async runSave(doc: Doc): Promise<boolean> {
+        const directory = this.host.directory()
+        // A file that was deleted is for the caller to decide about.
+        if (!directory || !existsSync(doc.path)) return false
+        const {unanswered} = doc
+        const text = wellFormed(doc.text.toString())
+        const isDone = await saveWithoutDaemon(this.host.command(), directory, doc.path, {
+            base: wellFormed(doc.base.toString()),
+            text,
+            ...(unanswered.length && {session: unanswered[0].session, sent: Object.fromEntries(unanswered.map((edit) => [edit.n, wellFormed(this.withDisk(doc, edit.text).toString())]))}),
+        })
+        const merged = isDone && this.readText(doc.path)
+        if (!merged) return false
+        if (this.docs.get(doc.path) !== doc) return true
+        doc.base = doc.disk = merged
+        doc.unanswered = []
+        doc.baseBeforeDisk = doc.diskBases = null
+        // What was typed meanwhile stays.
+        const changes = mergeInto(doc.text, [toText(text)], merged, DELETION_BY_DAEMON)
+        if (!changes.empty) {
+            this.setText(doc, changes.apply(doc.text), "remote")
+            this.showText(doc, changes)
+        }
+        return true
     }
 
     /** Whether the vault is in a shared folder. If not, Obsidian works as without this plugin. */

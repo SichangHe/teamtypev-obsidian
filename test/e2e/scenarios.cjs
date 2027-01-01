@@ -6,18 +6,19 @@ const assert = require("assert/strict")
 const fs = require("fs")
 const path = require("path")
 const {record} = require("./record.cjs")
+const {hasSave} = require("./world.cjs")
 
 const NOTE = "第一章.md"
 const START = "第一章\n\n你好，世界。\n"
 const count = (text, part) => text.split(part).length - 1
 
 /** Shares `files`, with Obsidian on side `a` and the settings folder ignored. */
-async function begin(w, files, who = ["a"]) {
+async function begin(w, files, who = ["a"], command = undefined) {
     w.write("a", ".gitignore", ".obsidian/\n.trash/\n")
     for (const [file, text] of Object.entries(files)) w.write("a", file, text)
     const daemons = await w.share()
     await w.until("joined", () => Object.keys(files).every((f) => w.exists("b", f)))
-    const [a, b] = await Promise.all(who.map((side) => w.obsidian(side)))
+    const [a, b] = await Promise.all(who.map((side) => w.obsidian(side, command)))
     await Promise.all([a, b].map((o) => o?.connected()))
     return {daemons, a, b}
 }
@@ -538,7 +539,7 @@ module.exports = {
     },
     /** A daemon that stops writes the file twice: first without the last word it got, then with it. */
     async stopping(w) {
-        const {a, daemons} = await begin(w, {[NOTE]: START})
+        const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], w.withoutSave())
         await a.open(NOTE)
         await a.shared(NOTE)
         await a.cursorTo(0)
@@ -557,7 +558,7 @@ module.exports = {
     },
     /** Without a connection, Obsidian saves; just as it does, a daemon puts another file in place, with or without others' text. */
     async overwritten(w) {
-        const {a, daemons} = await begin(w, {[NOTE]: START})
+        const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], w.withoutSave())
         await a.open(NOTE)
         await a.shared(NOTE)
         w.stop(daemons.a, "SIGKILL")
@@ -580,7 +581,7 @@ module.exports = {
     },
     /** Without a connection, the text of a file must not be used once a newer one is saved, however late Obsidian's file system gives it. */
     async slowReads(w) {
-        const {a, daemons} = await begin(w, {[NOTE]: START})
+        const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], w.withoutSave())
         await a.open(NOTE)
         await a.shared(NOTE)
         w.stop(daemons.a, "SIGKILL")
@@ -595,7 +596,7 @@ module.exports = {
     },
     /** The daemon's last file is only merged after much more was typed. */
     async late(w) {
-        const {a, daemons} = await begin(w, {[NOTE]: START})
+        const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], w.withoutSave())
         const session = "app.plugins.plugins.teamtypev.session"
         await a.open(NOTE)
         await a.shared(NOTE)
@@ -612,6 +613,77 @@ module.exports = {
         w.write("a", NOTE, `${long}${START}乙一；\n`)
         await w.until("shown", async () => (await a.text()).includes("乙一；"))
         assert.equal(await a.text(), `${long}${"短".repeat(205)}${START}乙一；\n`)
+    },
+    /**
+     * teamtypev is killed or hangs, and Obsidian quits at once, while teamtypev has an edit whose answer never came.
+     * Each word must be there once afterwards: without `teamtypev save`, nobody could tell that the file has that edit.
+     */
+    async quitting(w) {
+        if (!hasSave) return console.log("note: skipped, this teamtypev has no `save`")
+        // Longer than a pipe holds, so that a save cut off by the end of Obsidian would be noticed.
+        const long = "长长的一行。\n".repeat(16000)
+        let text = `${START}${long}`
+        const {daemons} = await begin(w, {[NOTE]: text}, [])
+        for (const how of ["killed", "hung", "hung, tab closed"]) {
+            const a = await w.obsidian("a")
+            await a.connected()
+            await a.open(NOTE)
+            await a.shared(NOTE)
+            await a.cursorTo(0)
+            await a.type("开；")
+            text = `开；${text}`
+            await w.same("typed", NOTE, (t) => t === text)
+            await w.until("answered", () => a.eval("!app.plugins.plugins.teamtypev.session.rpc.pending.size"))
+            await a.eval('window.__unheard="";app.plugins.plugins.teamtypev.session.rpc.proc.stdout.removeAllListeners("data").on("data",(d)=>(window.__unheard+=d))&&1')
+            // The daemon ends before it could write the file: only its store tells that it has the edit.
+            fs.chmodSync(w.dir.a, 0o555)
+            await a.type("未答；")
+            await w.until("the daemon has it", () => w.read("b", NOTE).startsWith("开；未答；"))
+            await w.change(NOTE, (t) => t.replace("未答；", "未乙；答；"))
+            await w.until("the daemon has both", () => a.eval('window.__unheard.includes("乙；")'))
+            const old = daemons.a
+            w.stop(old, how.startsWith("hung") ? "SIGSTOP" : "SIGKILL")
+            fs.chmodSync(w.dir.a, 0o755)
+            await a.type("其后；")
+            await w.change(NOTE, (t) => `${t}乙；\n`)
+            if (how.endsWith("tab closed")) await a.eval("app.workspace.activeLeaf.detach()")
+            const quit = a.quit()
+            if (how.startsWith("hung")) {
+                await w.sleep(1500)
+                w.stop(old, "SIGKILL")
+            }
+            await quit
+            text = `开；未乙；答；其后；${text.slice(2)}`
+            assert.equal(w.read("a", NOTE), text, `${how}: saved as Obsidian ended`)
+            daemons.a = w.daemon("a")
+            text += "乙；\n"
+            await w.same(`${how}: each word once`, NOTE, (t) => t === text, 60000)
+            await w.sleep(1500)
+            assert.equal(w.read("a", NOTE), text)
+        }
+    },
+    /** A daemon starts while `teamtypev save` has saved but not ended: only one of them may be given the unanswered edits. */
+    async returning(w) {
+        if (!hasSave) return console.log("note: skipped, this teamtypev has no `save`")
+        const {a, daemons} = await begin(w, {[NOTE]: START}, ["a"], w.withSave(`"$teamtypev" "$@"; code=$?; touch '${w.work}/saved'; sleep 8; exit $code`))
+        const session = "app.plugins.plugins.teamtypev.session"
+        await a.open(NOTE)
+        await a.shared(NOTE)
+        await a.cursorTo(0)
+        await a.eval(`${session}.rpc.proc.stdout.removeAllListeners("data").resume()&&1`)
+        await a.type("未答；")
+        await w.until("the daemon has it", () => w.read("b", NOTE).startsWith("未答；"))
+        w.stop(daemons.a, "SIGKILL")
+        await a.type("其后；")
+        await w.until("saved", () => fs.existsSync(path.join(w.work, "saved")))
+        daemons.a = w.daemon("a")
+        await w.until("connected anew", () => a.eval(`!!${session}.rpc`))
+        assert.ok(await a.eval(`!![...${session}.docs.values()][0].saving`), "still saving")
+        await a.type("又后；")
+        await w.change(NOTE, (t) => `${t}乙；\n`)
+        const text = `未答；其后；又后；${START}乙；\n`
+        await w.same("each word once", NOTE, (t) => t === text)
+        await w.until("editor too", async () => (await a.text()) === text)
     },
     /**
      * Kills teamtypev or its client again and again for 45 s while both type; no word may be lost.

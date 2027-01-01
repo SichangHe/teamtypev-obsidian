@@ -30,6 +30,12 @@ exports.record = (session) => `(()=>{
         note({merged: doc.text.toString(), base: doc.base.toString()})
         return out
     })
+    wrap(own, "runSave", async (old, doc) => {
+        note({saving: texts(doc)})
+        const isDone = await old(doc)
+        note({isDone, ...texts(doc)})
+        return isDone
+    })
     wrap(own, "onLost", (old, rpc) => {
         note({ended: rpc.proc.pid})
         return old(rpc)

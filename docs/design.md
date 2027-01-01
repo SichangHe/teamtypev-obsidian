@@ -26,7 +26,7 @@ shared text (`src/session.ts`, `src/text.ts`)
     - so each edit carries the `session` of its `open` and a number `n`, which the daemon saves with it
     - after a break, `applied` tells the last number it has and ends that session for older connections, as a killed client's edits may still arrive; `base` becomes the text right after that edit (`settleUnanswered`)
     - only if the daemon answers `daemonWriter` with `namedEdits: 1`: an older one ends the connection at an unknown request. With it, such an edit is inserted twice, never lost
-  - gap: if Obsidian saves such an edit to the disk while no daemon runs, the daemon must tell from the file whether it is the one it has; it can be inserted twice
+  - a file does not tell which edits it holds, so without a daemon `teamtypev save` writes it: see below
 - a tab gets a new CodeMirror state for each file; `ViewPlugin.destroy` ends sharing at that moment, before an edit of the old file can reach the new one
 
 tabs (`src/main.ts`)
@@ -59,7 +59,19 @@ Obsidian's file operations (`src/adapter.ts`)
 
 without a daemon
 - tabs in a folder with `.teamtypev` are managed the same way, so reconnecting needs no special case
-- if `teamtypev client` cannot run, or ends before its first answer (no daemon, or one too old), Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk
+- if `teamtypev client` cannot run, or ends before its first answer (no daemon, or one too old), `teamtypev save FILE` saves an open note (`Session.saveOffline`)
+  - it gets `base`, the text, and the session and numbers of unanswered edits, and merges them into the daemon's own saved history; so nothing is guessed, and a daemon that starts later takes nothing twice
+  - also when the file changed on disk: the same command merges that
+  - the file then has the common text: it becomes `base`, and what it has beyond the text sent goes into the editors
+  - a new connection waits until it ended (`Doc.saving`): both settle the same unanswered edits
+  - it loads the history at each save, as a daemon does when it starts
+- a note whose last tab closes stays shared until its edits are answered or saved: the daemon may hang and then be killed
+- Obsidian waits for the saves of its open tabs when it quits, without a limit; the plugin adds those of closed ones (`Session.saved`)
+- notes without a tab are still written to the disk directly: they have no unanswered edits, and a program can change hundreds at once, each of which would load the history
+
+without `teamtypev save` (before January 2027), or if it fails
+- Obsidian saves to disk and `base` becomes that text; the daemon takes changes from the disk. It can insert an unanswered edit twice
+- once every user has the command, all below can go
 - other programs can change the file then: `mergeDisk` merges what changed since `Doc.disk`, or since a later shared text, as the daemon may have written one
   - first `onDisk` tries to connect: if only the connection ended, the daemon goes on writing the file, and merging that by comparing characters mixed up words of both people
   - a daemon that ends can write twice, the second time with one more word of ours: `Doc.diskBases` are the texts it may have had, with what the first write brought; compared with the first write alone, that word looked new and was inserted again

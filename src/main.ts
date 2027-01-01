@@ -148,6 +148,8 @@ export default class TeamTypeVPlugin extends Plugin {
             if (findSharedDir(root) && (await this.notIgnored()).length) {
                 new Notice(`TeamTypeV: others get your Obsidian settings, plugins and deleted notes too. To stop that, run the command "TeamTypeV: Keep my settings and deleted notes private".`, 0)
             }
+            // Obsidian waits for its open tabs only: the save of one closed just before would be cut off.
+            this.registerEvent(this.app.workspace.on("quit", (tasks) => tasks.addPromise(session.saved())))
             void session.run()
         })
     }

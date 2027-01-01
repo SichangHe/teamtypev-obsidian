@@ -20,6 +20,37 @@ export class Lost extends Error {
 type Pending = {resolve: (result: any) => void; reject: (e: Error) => void}
 
 const ANSWER_TIMEOUT_MS = 15000
+/** Only for a program that hangs: Obsidian waits for this before it quits. */
+const SAVE_TIMEOUT_MS = 30000
+
+/** What `teamtypev save` gets; see its `--help`. `sent`: the text after each edit of `session` without an answer. */
+export interface Unsaved {
+    base: string
+    text: string
+    session?: string
+    sent?: Record<number, string>
+}
+
+/**
+ * Has `teamtypev save` merge a text into `file` and its history, without a daemon or through one that just started.
+ * False if it could not, as the command is missing before TeamTypeV of January 2027.
+ * Loads the history of the folder, as the start of a daemon does; ends by itself after at most 25 s.
+ */
+export function saveWithoutDaemon(cmd: string, cwd: string, file: string, unsaved: Unsaved): Promise<boolean> {
+    return new Promise((resolve) => {
+        const proc = spawn(cmd, ["save", file], {cwd, stdio: ["pipe", "ignore", "ignore"], timeout: SAVE_TIMEOUT_MS, killSignal: "SIGKILL"})
+        proc.on("error", () => resolve(false))
+        proc.on("close", (code) => resolve(code === 0))
+        // It may end before it read all.
+        proc.stdin.on("error", () => {})
+        proc.stdin.end(framed(unsaved))
+    })
+}
+
+function framed(message: object): string {
+    const body = JSON.stringify(message)
+    return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`
+}
 
 /** JSON-RPC with `Content-Length` framing over the stdio of `teamtypev client`. */
 export class Rpc {
@@ -85,8 +116,7 @@ export class Rpc {
     }
 
     private send(msg: object) {
-        const body = Buffer.from(JSON.stringify(msg), "utf8")
-        this.proc.stdin!.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`), body]))
+        this.proc.stdin!.write(framed(msg))
     }
 
     private onData(chunk: Buffer) {

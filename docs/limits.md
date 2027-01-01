@@ -23,6 +23,7 @@ text can go wrong
   - Obsidian's File recovery does bring it back
 - someone deletes a note that you have open: it comes back empty
 - `teamtypev` is killed or the computer crashes while you type: the last text you typed can appear twice
+  - not with a `teamtypev` that has the command `save` (since January 2027), if Obsidian goes on running or quits normally, unless that command fails halfway, as on a full disk
   - also if only the connection to it breaks, with a `teamtypev` older than Dec 29, 2026, which does not number edits
   - not if you stop it with Control+C or close its window: 0 of 630 times on Linux, with both people typing very fast
   - if it is killed, a word of others that had just arrived can be lost: once in 206 times
